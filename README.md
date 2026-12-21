@@ -1,178 +1,230 @@
 # City Drive RL
 
-**A small, seeded driving environment for Gymnasium and reinforcement-learning experiments.**
+A seeded 2D top-down racing simulator and Gymnasium environment for
+reproducible driving and reinforcement-learning work.  Every track, spawn
+and random draw comes from an explicit seed, so an experiment you run today
+can be reproduced exactly tomorrow — on the same machine, configuration and
+seed.
 
-The goal is a Gym-style workflow: install the environment, create it with `gym.make()`, call `reset()` and `step()`, and plug in your preferred agent. Competitive race modes are not part of the main workflow.
+The distribution installs as **`city-drive-rl`** and imports as
+**`city_drive_rl`**.  It provides:
 
-## Install
+- a Gymnasium environment registered as **`CityDrive-v0`**
+  (observation modes `vector`, `sensor`, `combined`; action modes
+  `continuous`, `discrete`),
+- deterministic procedural track generation with validation and themes,
+- configurable vehicle physics (drift, downforce, grip by surface),
+- scripted NPC AI profiles and race modes (one-vs-one, one-vs-four,
+  AI-vs-AI),
+- telemetry recording, CSV/JSON export and replay playback,
+- PPO training and evaluation CLIs (Stable-Baselines3, optional extra),
+- an interactive racing shell and a live training viewer (Pygame, optional
+  extra).
 
-### Install the environment only
+## Installation
 
-This is the lightest option. The simulation and environment run on the CPU; it does not require PyTorch or pygame.
-
-```bash
-python -m pip install "city-drive-rl @ git+https://github.com/Hemansh2633B/City-drive.git@ai-training-focus"
-```
-
-### Install PPO training and the live viewer
-
-```bash
-python -m pip install "city-drive-rl[full] @ git+https://github.com/Hemansh2633B/City-drive.git@ai-training-focus"
-```
-
-The ref above installs the current refactor branch. The project is **not yet published on PyPI**, so `pip install city-drive-rl` by itself will not work until a release is published.
-
-### Install from a local clone (development)
+The project uses a `src/` layout and installs from a source checkout with
+standard pip:
 
 ```bash
 git clone https://github.com/Hemansh2633B/City-drive.git
 cd City-drive
-git switch ai-training-focus
-python -m pip install -e ".[full,dev]"
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+python -m pip install --upgrade pip
+python -m pip install -e .       # core: numpy, gymnasium, pyyaml
 ```
 
-Use a virtual environment if other Python projects on your machine need different dependencies.
+Optional features are grouped into extras:
 
-## 1. Minimal Gymnasium example
+```bash
+python -m pip install -e '.[rl]'         # Stable-Baselines3 for PPO training
+python -m pip install -e '.[render]'     # pygame-ce for windows/viewer/shell
+python -m pip install -e '.[tensorboard]'# TensorBoard logging
+python -m pip install -e '.[dev]'        # pytest, coverage, ruff, build, twine
+python -m pip install -e '.[full]'       # everything above
+```
+
+To build distributable artifacts locally (no publishing is performed):
+
+```bash
+python -m pip install build
+python -m build
+python -m twine check dist/*
+```
+
+## Quickstart
 
 ```python
+import numpy as np
 import gymnasium as gym
-import city_drive_rl  # registers CityDrive-v0
+import city_drive_rl
 
-env = gym.make("CityDrive-v0")
-observation, info = env.reset(seed=42)
+env = gym.make(city_drive_rl.ENV_ID)          # "CityDrive-v0"
+obs, info = env.reset(seed=42)                # int or str seed
 
-for _ in range(1_000):
-    action = env.action_space.sample()  # replace this with your agent
-    observation, reward, terminated, truncated, info = env.step(action)
-
+for _ in range(1000):
+    action = env.action_space.sample()
+    obs, reward, terminated, truncated, info = env.step(action)
     if terminated or truncated:
-        observation, info = env.reset()  # next episode, new deterministic RNG draw
+        obs, info = env.reset(seed="episode-2")
 
 env.close()
 ```
 
-This is the basic Gymnasium API. The action is either a 3-value continuous vector (steering, throttle, brake) or a discrete action depending on configuration. The default environment uses continuous actions and a vector observation.
-
-## 2. Configure a course
+A dependency-free baseline that actually drives toward the checkpoints:
 
 ```python
-import gymnasium as gym
-import city_drive_rl
-from ai.training_env import TrainingConfig, ObservationMode, ActionMode
+from city_drive_rl.ai.heuristic import CheckpointHeuristicAgent
 
-config = TrainingConfig(
-    observation_mode=ObservationMode.VECTOR,
-    action_mode=ActionMode.CONTINUOUS,
-    max_episode_steps=5_000,
-)
-config.track_theme = "asphalt"
-config.track_complexity = 0.45
-config.road_width = 12.0
-config.curriculum["enabled"] = False
-
-env = gym.make("CityDrive-v0", config=config)
-observation, info = env.reset(seed="practice-map-01")
-print(info["track_valid"], info["seed"])
-env.close()
+agent = CheckpointHeuristicAgent(env.action_space)
+obs, info = env.reset(seed="demo")
+obs, _, terminated, truncated, info = env.step(agent.act(obs))
 ```
 
-Supported observations are `vector`, `sensor`, and `combined`. Image observations are rejected explicitly for now rather than returning fake all-zero images. Supported actions are `continuous` and `discrete`.
+## Environment reference
 
-## 3. Train PPO
+### Observation modes (`TrainingConfig.observation_mode`)
 
-After installing the `full` extra:
+| Mode | Shape | Contents |
+| --- | --- | --- |
+| `vector` (default) | `(80,)` | fixed driving state — see `city_drive_rl.vector_observation_layout()` for the exact feature list |
+| `sensor` | `(num_rays + 6,)` | normalised raycast distances + 6 vehicle-state values |
+| `combined` | `(80 + num_rays + 6,)` | `vector` followed by `sensor` |
+| `image` | — | **not implemented**: the environment raises `ValueError` instead of returning placeholder pixels |
 
-```bash
-city-drive-train --seed "research-run-01" --timesteps 250000 --render
-```
+All emitted observations are finite and contained in the declared
+`observation_space`.
 
-Or run headless for less overhead:
+### Action modes (`TrainingConfig.action_mode`)
 
-```bash
-city-drive-train --seed 12345 --timesteps 100000 --device cpu
-```
+- `continuous` (default): `Box([-1, 0, 0], [1, 1, 1])` —
+  steering, throttle, brake.
+- `discrete`: `Discrete(5)` — left, right, accelerate, brake, coast.
 
-The trainer uses Stable-Baselines3 PPO. It supports model resume, periodic checkpoints, progress output, episode metrics, optional TensorBoard logs, and the live viewer.
+### Rewards
 
-Example custom training with Stable-Baselines3:
+Reward coefficients live in `TrainingConfig.rewards` (defaults defined
+alongside the dataclass): progress per metre travelled, a speed bonus
+above 5 m/s, checkpoint and lap bonuses, collision penalties, off-road
+and backwards penalties, and a drift penalty.  `step()` returns the reward
+for that step; `info["reward"]` is the accumulated episode total.
+
+### Termination and truncation
+
+- **Termination** (`terminated=True`): finished `num_laps` laps, left
+  the track for too long (`max_offroad_time`), too many collisions
+  (`max_collisions`), idling too long (`max_idle_time`), or driving the
+  wrong way too long (`max_wrong_way_time`).
+- **Truncation** (`truncated=True`): `max_episode_steps` or
+  `max_race_time` reached.
+
+Termination is checked before truncation, so a natural end wins when both
+fire on the same step.
+
+`info` always includes `seed`, `reward`, `step`, `laps_completed`,
+`checkpoint`, `checkpoints_crossed`, `race_time`, `terminated`,
+`truncated`, `track_valid`, `track_errors`, `action_mode`,
+`observation_mode` and, when applicable, `termination_reason` /
+`truncation_reason`.
+
+### Seeding and options
 
 ```python
-import gymnasium as gym
-import city_drive_rl
-from stable_baselines3 import PPO
-
-env = gym.make("CityDrive-v0")
-model = PPO("MlpPolicy", env, device="auto", verbose=1)
-model.learn(total_timesteps=250_000)
-model.save("city_drive_ppo")
-env.close()
+env.reset(seed=1234)                 # integer seed
+env.reset(seed="experiment-a")       # readable string seed (hashed for Gymnasium)
+env.reset(options={"seed": 1234})    # per-episode override without re-seeding the RNG
+env.reset(options={"theme": "snow", "complexity": 0.7, "road_width": 14.0})
 ```
 
-Outputs from the CLI go to `training_runs/city_drive/` by default:
+The original seed appears in `info["seed"]` and fully determines the track
+geometry, spawn grid and per-step surface samples.
 
-```text
-checkpoints/       # periodic model checkpoints
-metrics.csv        # completed episode metrics and rolling reward
-run_config.json    # run settings and seed
-final_model.zip    # final PPO model
-```
+## Determinism
 
-Use `--resume path/to/checkpoint.zip` to resume a saved PPO run. `--agent random` is only an environment/viewer smoke test; it does not learn.
+Given the same seed, configuration and dependency versions:
 
-## CPU and GPU
+- track generation, spawn pose and collision ordering are reproducible;
+- string seeds are hashed with a stable algorithm (not Python's salted
+  `hash()`), so they are reproducible across processes;
+- a seeded `reset()` followed by unseeded `reset()` calls continues a
+  reproducible seed sequence from Gymnasium's per-environment RNG.
 
-- **The simulator is CPU-based.** Track generation, vehicle physics and Gymnasium stepping use NumPy/Python on the CPU.
-- **The policy can train on CPU or a supported GPU.** Use `--device cpu`, `--device cuda`, or `--device auto` for PPO. `auto` selects CUDA only when the installed PyTorch build and driver support it.
-- **CUDA is optional.** Install the correct PyTorch build for your operating system, GPU and driver using the official [PyTorch install selector](https://pytorch.org/get-started/locally/), then install this project’s `rl` or `full` extra. A GPU flag cannot add GPU support to a CPU-only PyTorch build.
-- CPU-only users can run and train small policies without CUDA. Rendering is optional and requires the `render` extra.
+See `docs/determinism.md` for the precise guarantees and their limits
+(bit-for-bit reproducibility is claimed only within a fixed environment).
 
-The physics engine itself does not become GPU-accelerated just because the PPO policy uses a GPU; vectorized environments and faster physics would be separate performance improvements.
+## Command-line tools
 
-## Reproducibility and course validation
+Installed entry points (equivalent subcommands exist on `city-drive`):
 
-Pass an integer or text seed to `reset(seed=...)`. The same seed and same environment settings reproduce the same track and spawn. A new seed selects a new procedural course.
+| Command | Purpose |
+| --- | --- |
+| `city-drive-train` | PPO training (requires `rl` extra) or `--agent random` baseline |
+| `city-drive-eval` | evaluate `random` / `heuristic` / SB3 policies on benchmark seeds |
+| `city-drive-view` | watch an agent drive in a pygame window (`render` extra) |
+| `city-drive-game` | interactive racing shell: menus, races, replays (`render` extra) |
+| `city-drive` | dispatcher: `city-drive {train,eval,view,game,test}` |
 
-The course generator builds closed radial-loop circuits with bounded variation, then validates closure, checkpoint spacing and the starting position. Checkpoints are counted only when the car crosses the gate in the forward direction. Course generation is designed to avoid self-intersecting centerlines by construction; that is not a proof that every driving policy can finish every course.
-
-Curriculum learning is optional. It changes course difficulty gradually and **does not add NPC opponents** to the training environment.
-
-## See training live
+Examples:
 
 ```bash
-city-drive-train --seed 42 --timesteps 100000 --render
+city-drive-train --agent ppo --seed 42 --timesteps 200000
+city-drive-eval --agent heuristic --num-seeds 5
+city-drive-view --seed 12345 --agent heuristic --max-steps 2000
+city-drive game
 ```
 
-The pygame viewer shows the course, agent, seed, speed, reward, checkpoint progress, lap count and map validity. Close the viewer to stop displaying frames; use headless mode for faster runs. Per-episode metrics are written to CSV and can also be opened in a spreadsheet.
+Training checkpoints are written as `model.zip` (Stable-Baselines3 native)
+plus a JSON metadata sidecar; evaluation reports per-episode rewards and
+progress.
 
-Optional TensorBoard:
+## Telemetry and replay
+
+The interactive shell records telemetry (configurable via the `telemetry`
+section of the configuration), exports CSV/JSON, and can replay saved
+runs.  Replays are plain JSON with an explicit format version
+(`city_drive_rl.telemetry.REPLAY_FORMAT_VERSION`).  Note that replay files
+are trusted input from your own runs — see `docs/security.md` before
+loading replay data you did not record yourself.
+
+## Testing
 
 ```bash
-python -m pip install "city-drive-rl[full,tensorboard] @ git+https://github.com/Hemansh2633B/City-drive.git@ai-training-focus"
-city-drive-train --tensorboard --timesteps 250000
-tensorboard --logdir training_runs/city_drive/tensorboard
+python -m pip install -e '.[dev]'
+pytest                          # full suite
+pytest --cov=city_drive_rl      # with coverage
+ruff check src tests examples   # lint
 ```
 
-## Test the environment
+The suite covers determinism, physics/track/vehicle invariants, Gymnasium
+API compliance (including the explicit image-mode rejection), race and
+training helpers, telemetry round-trips, CLI smoke tests and packaging
+smoke tests.
 
-From the repository root:
+## Documentation
+
+Documentation is built with MkDocs (single system, no other doc tooling):
 
 ```bash
-python -m pip install -e ".[full,dev]"
-python -m pytest tests/ -q
+python -m pip install mkdocs mkdocs-material "mkdocstrings[python]"
+mkdocs serve
 ```
 
-GitHub Actions runs the environment tests on supported Python versions. Test the exact environment and hardware combination you plan to use before starting long training runs.
+Sources live in `docs/` — guides for installation, configuration,
+determinism, security, plus a complete API reference for every public
+callable.
 
-## Project layout
+## Repository layout
 
-- `city_drive_rl/`: Gymnasium environment registration
-- `ai/training_env.py`: observations, actions, rewards, reset/step and viewer
-- `track/`: seeded track generation, validation and checkpoints
-- `core/`: physics, geometry, deterministic RNG and configuration
-- `scripts/train.py`: PPO CLI, checkpoint saves and metrics
-- `tests/`: determinism and RL API regression tests
+```
+src/city_drive_rl/     package (core, track, vehicles, ai, modes,
+                       telemetry, ui, cli, configs, game)
+tests/                 pytest suite
+examples/              runnable scripts
+docs/                  MkDocs documentation source
+.github/workflows/     CI and release workflows
+```
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

@@ -1,5 +1,0 @@
-# Minimal dependencies for the Gymnasium environment.
-# Install with: pip install -e .
-numpy>=1.24.0
-gymnasium>=0.29.0
-pyyaml>=6.0

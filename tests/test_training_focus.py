@@ -1,16 +1,16 @@
 """Regression tests for the focused single-agent training workflow."""
 
-import numpy as np
-import pytest
 import sys
 from types import SimpleNamespace
 
-from ai.training_env import ActionMode, ObservationMode, RacingEnv, TrainingConfig
-from core.config import load_config
-from core.math import vec2
-from core.random import DeterministicRNG
-from track.generator import TrackGenerator, TrackGeneratorConfig
-from track.track import Checkpoint
+import numpy as np
+import pytest
+
+from city_drive_rl.ai.training_env import ActionMode, ObservationMode, RacingEnv, TrainingConfig
+from city_drive_rl.core.config import load_config
+from city_drive_rl.core.math import vec2
+from city_drive_rl.track.generator import TrackGenerator, TrackGeneratorConfig
+from city_drive_rl.track.track import Checkpoint
 
 
 def test_checkpoint_uses_forward_and_lateral_distances():
@@ -32,7 +32,7 @@ def test_checkpoint_uses_forward_and_lateral_distances():
 
 
 def test_seeded_tracks_are_valid_closed_loops():
-    generator = TrackGenerator(TrackGeneratorConfig(), DeterministicRNG(7))
+    generator = TrackGenerator(TrackGeneratorConfig())
 
     tracks = [
         generator.generate(seed, complexity=0.55, road_width=12.0, length=600.0)
@@ -93,8 +93,9 @@ def test_sensor_and_combined_observation_spaces_match_outputs():
 
 def test_registered_gymnasium_environment_and_checker():
     import gymnasium as gym
-    import city_drive_rl
     from gymnasium.utils.env_checker import check_env
+
+    import city_drive_rl
 
     assert city_drive_rl.ENV_ID == "CityDrive-v0"
     env = gym.make(city_drive_rl.ENV_ID)
@@ -150,14 +151,14 @@ def test_vehicle_presets_do_not_mutate_across_resets():
 
 def test_evaluation_module_imports_and_exposes_cli():
     # Importing used to fail at function definition because Union was missing.
-    from scripts import evaluate
+    from city_drive_rl.cli import evaluate
 
     assert callable(evaluate.main)
     assert callable(evaluate.run_episode)
 
 
 def test_failed_trained_model_load_does_not_fall_back_to_random(monkeypatch):
-    from scripts import evaluate
+    from city_drive_rl.cli import evaluate
 
     def fail_load(_path):
         raise FileNotFoundError("checkpoint missing")
@@ -174,7 +175,7 @@ def test_failed_trained_model_load_does_not_fall_back_to_random(monkeypatch):
 
 
 def test_evaluation_reports_track_completion_not_race_position():
-    from scripts import evaluate
+    from city_drive_rl.cli import evaluate
 
     config = TrainingConfig()
     config.curriculum["enabled"] = False
@@ -196,7 +197,7 @@ def test_evaluation_reports_track_completion_not_race_position():
 
 
 def test_evaluation_summary_has_no_misleading_win_or_position_rates():
-    from scripts import evaluate
+    from city_drive_rl.cli import evaluate
 
     config = TrainingConfig()
     config.curriculum["enabled"] = False

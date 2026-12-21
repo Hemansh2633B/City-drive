@@ -1,0 +1,64 @@
+# Publishes distributions to PyPI using Trusted Publishing (OIDC).
+#
+# Authentication is handled by GitHub's OIDC identity tokens matched
+# against a Trusted Publisher configured on PyPI for this repository,
+# this workflow file, and the "pypi" environment — no API tokens or
+# secrets are stored in the repository.
+#
+# This workflow NEVER runs automatically during normal development: it
+# triggers only when a GitHub Release is published, or when a
+# maintainer starts it manually via workflow_dispatch.
+
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/city-drive-rl
+    permissions:
+      # Required for OIDC trusted publishing; no long-lived credentials.
+      id-token: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: Publish (trusted publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1

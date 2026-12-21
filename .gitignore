@@ -26,6 +26,10 @@ build/
 .DS_Store
 Thumbs.db
 
+# Training / evaluation artefacts
+training_runs/
+evaluation_results/
+
 # Logs
 logs/
 *.log
@@ -34,6 +38,9 @@ logs/
 # replays/
 # training_results/
 # evaluation_results/
+
+# MkDocs
+site/
 
 # pytest
 .pytest_cache/

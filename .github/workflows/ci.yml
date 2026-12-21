@@ -1,27 +1,139 @@
-name: tests
+name: CI
 
 on:
   push:
-    branches: [main, ai-training-focus]
-  pull_request:
     branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUTF8: "1"
 
 jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: python -m pip install ruff
+
+      - name: Run ruff
+        run: ruff check src tests examples
+
   test:
+    name: Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-      - name: Install package and optional viewer dependencies
+
+      - name: Install package with dev extras
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,render]"
-      - name: Run tests
-        run: python -m pytest tests/ -q
+          python -m pip install -e ".[dev]"
+
+      - name: Run test suite
+        run: pytest --cov=city_drive_rl --cov-report=term-missing
+
+      - name: Run example scripts (smoke)
+        run: |
+          python examples/basic_usage.py
+          python examples/custom_agent.py
+          python examples/custom_config.py
+          python examples/replay_recording.py
+          python examples/evaluate_policy.py
+
+  docs:
+    name: Docs (mkdocs strict)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install documentation toolchain
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+          python -m pip install mkdocs mkdocs-material "mkdocstrings[python]"
+
+      - name: Build documentation
+        run: mkdocs build --strict
+
+  dist:
+    name: Build & validate distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install build twine
+
+      - name: Build wheel and sdist
+        run: python -m build
+
+      - name: Twine check
+        run: python -m twine check dist/*
+
+      - name: Isolated wheel install + pip check + import smoke
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/python -m pip install --upgrade pip
+          /tmp/wheel-venv/bin/python -m pip install dist/*.whl
+          /tmp/wheel-venv/bin/python -m pip check
+          /tmp/wheel-venv/bin/python - <<'PY'
+          import importlib.resources
+          import gymnasium as gym
+          import city_drive_rl
+
+          assert city_drive_rl.ENV_ID == "CityDrive-v0"
+          resource = importlib.resources.files("city_drive_rl.configs").joinpath("default.yaml")
+          assert resource.is_file(), "packaged default.yaml missing"
+
+          env = gym.make(city_drive_rl.ENV_ID)
+          obs, info = env.reset(seed=123)
+          assert env.observation_space.contains(obs)
+          obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+          env.close()
+          print("wheel smoke test OK")
+          PY
+
+      - name: Isolated sdist install + pip check + CLI smoke
+        run: |
+          python -m venv /tmp/sdist-venv
+          /tmp/sdist-venv/bin/python -m pip install --upgrade pip
+          /tmp/sdist-venv/bin/python -m pip install dist/*.tar.gz
+          /tmp/sdist-venv/bin/python -m pip check
+          /tmp/sdist-venv/bin/city-drive --help
+          /tmp/sdist-venv/bin/city-drive-eval --help
+          /tmp/sdist-venv/bin/city-drive-train --help
+          /tmp/sdist-venv/bin/python -c "import city_drive_rl; print(city_drive_rl.ENV_ID)"
+
+      - name: Upload dist artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
