@@ -67,7 +67,9 @@ def test_pyproject_metadata_matches_assignment():
     assert scripts["city-drive-train"] == "city_drive_rl.cli.train:main"
     assert scripts["city-drive-eval"] == "city_drive_rl.cli.evaluate:main"
     assert scripts["city-drive-view"] == "city_drive_rl.cli.viewer:main"
-    assert scripts["city-drive-game"] == "city_drive_rl.game:main"
+    # Guarded target: resolves without pygame and prints an actionable
+    # install hint instead of a raw traceback when the extra is missing.
+    assert scripts["city-drive-game"] == "city_drive_rl.cli.main:game_main"
 
 
 def test_no_sys_path_hacks_in_package():

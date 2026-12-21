@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import numpy as np
 import pytest
@@ -175,3 +176,21 @@ def test_dispatcher_forwards_train_help():
     with pytest.raises(SystemExit) as exc:
         main_cli.main(["train", "--help"])
     assert exc.value.code == 0
+
+
+def test_game_entry_without_render_extra_is_actionable(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """
+    A core-only install gets an actionable install hint from
+    ``city-drive-game`` instead of a raw ModuleNotFoundError traceback.
+    """
+    monkeypatch.delitem(sys.modules, "city_drive_rl.game", raising=False)
+    monkeypatch.setitem(sys.modules, "pygame", None)
+
+    code = main_cli.game_main([])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "city-drive-rl[render]" in captured.err
+    assert "Traceback" not in captured.err

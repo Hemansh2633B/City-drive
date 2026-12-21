@@ -59,8 +59,6 @@ def main(argv: list[str] | None = None) -> int:
 
         return view_main(remaining)
     if command == "game":
-        from city_drive_rl.game import main as game_main
-
         return game_main(remaining)
     # test
     try:
@@ -73,6 +71,28 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     return pytest.main(["tests/", *remaining])
+
+
+def game_main(argv: list[str] | None = None) -> int:
+    """
+    Launch the interactive shell (``city-drive-game``).
+
+    The shell needs the ``render`` extra; without it, print an actionable
+    install hint instead of a raw ``ModuleNotFoundError`` traceback.
+    """
+    try:
+        from city_drive_rl.game import main as shell_main
+    except ImportError as exc:
+        missing = getattr(exc, "name", None) or ""
+        if "pygame" in str(missing) or "pygame" in str(exc):
+            print(
+                "The interactive shell requires pygame. Install it with: "
+                "python -m pip install 'city-drive-rl[render]'",
+                file=sys.stderr,
+            )
+            return 1
+        raise
+    return shell_main(argv)
 
 
 if __name__ == "__main__":
