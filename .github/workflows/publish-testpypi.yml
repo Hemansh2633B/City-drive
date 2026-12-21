@@ -1,0 +1,64 @@
+# Publishes distributions to TestPyPI using Trusted Publishing (OIDC).
+#
+# Authentication is handled by GitHub's OIDC identity tokens matched
+# against a Trusted Publisher configured on TestPyPI for this repository,
+# this workflow file, and the "testpypi" environment — no API tokens or
+# secrets are stored in the repository.
+#
+# This is a dry-run channel for validating a release before the real
+# PyPI publish. It NEVER runs automatically: a maintainer must start it
+# manually via workflow_dispatch.
+
+name: Publish to TestPyPI
+
+on:
+  workflow_dispatch:
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+  publish:
+    name: Publish to TestPyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/city-drive-rl
+    permissions:
+      # Required for OIDC trusted publishing; no long-lived credentials.
+      id-token: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: dist/
+
+      - name: Publish to TestPyPI (trusted publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/

@@ -65,7 +65,7 @@ city-drive = "city_drive_rl.cli.main:main"
 city-drive-train = "city_drive_rl.cli.train:main"
 city-drive-eval = "city_drive_rl.cli.evaluate:main"
 city-drive-view = "city_drive_rl.cli.viewer:main"
-city-drive-game = "city_drive_rl.game:main"
+city-drive-game = "city_drive_rl.cli.main:game_main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
