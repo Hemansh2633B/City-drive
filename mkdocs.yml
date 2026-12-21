@@ -1,0 +1,56 @@
+site_name: City Drive RL
+site_description: Seeded 2D racing simulator and Gymnasium environment for reproducible driving-RL work
+repo_url: https://github.com/Hemansh2633B/City-drive
+edit_uri: ""
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: indigo
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          options:
+            docstring_style: numpy
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            members_order: source
+            filters: ["!^_"]
+            show_signature_annotations: false
+
+nav:
+  - Home: index.md
+  - Installation: installation.md
+  - Quickstart: quickstart.md
+  - Environment: environment.md
+  - Configuration: configuration.md
+  - Determinism: determinism.md
+  - Security: security.md
+  - Telemetry & Replays: telemetry.md
+  - Command line: cli.md
+  - API reference:
+      - Top-level package: api/package.md
+      - Core: api/core.md
+      - Track: api/track.md
+      - Vehicles: api/vehicles.md
+      - AI: api/ai.md
+      - Modes: api/modes.md
+      - Telemetry: api/telemetry.md
+      - UI: api/ui.md
+      - CLI: api/cli.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - toc:
+      permalink: true

@@ -1,0 +1,90 @@
+# City Drive RL — default simulation configuration
+#
+# This file ships inside the package and is loaded by
+# `city_drive_rl.core.config.load_config()` when no path is given.
+# Pass a path to load_config()/the CLIs to override any of these values.
+#
+# Sections: game, track, training (curriculum), telemetry, render, race.
+# Vehicle presets and AI profiles live in code (vehicles/presets.py and
+# ai/npc_ai.py) so they can be typed and validated.
+
+game:
+  # Fixed timestep for deterministic physics (seconds)
+  fixed_dt: 0.016666666666666666  # 60 Hz
+
+  # Physics iterations per frame (for stability)
+  physics_substeps: 4
+
+track:
+  # Default road width range used when generating tracks (metres)
+  min_road_width: 8.0
+
+  # Default theme for the interactive game shell
+  theme: asphalt
+
+training:
+  # Curriculum stages used by modes.TrainingMode (episode-loop helper).
+  # The Gymnasium environment (TrainingConfig) carries its own copy of
+  # these defaults; they are documented in docs/configuration.md.
+  curriculum:
+    enabled: true
+    stages:
+      - name: easy
+        complexity: 0.2
+        road_width_multiplier: 1.5
+        speed_multiplier: 0.6
+      - name: medium
+        complexity: 0.4
+        road_width_multiplier: 1.2
+        speed_multiplier: 0.8
+      - name: hard
+        complexity: 0.6
+        road_width_multiplier: 1.0
+        speed_multiplier: 1.0
+      - name: expert
+        complexity: 0.8
+        road_width_multiplier: 0.8
+        speed_multiplier: 1.2
+
+telemetry:
+  enabled: true
+  log_frequency: 1            # Log every N steps
+  export_format: json         # json | csv | both
+  save_replays: true
+  replay_dir: replays
+  log_dir: logs
+  include_observations: false
+  include_actions: true
+  include_rewards: true
+  compression: false
+
+render:
+  width: 1280
+  height: 720
+  camera_smoothing: 0.1
+  camera_zoom: 1.0
+  min_zoom: 0.3
+  max_zoom: 3.0
+  show_minimap: true
+  minimap_size: 200
+  minimap_position: top-right   # top-right | top-left | bottom-right | bottom-left
+  show_racing_line: false
+  show_checkpoints: true
+  show_hitboxes: false
+  show_debug_overlay: false
+  colors:
+    background: [30, 30, 40]
+    road: [50, 50, 50]
+    grass: [34, 139, 34]
+    line: [255, 255, 255]
+    checkpoint: [0, 255, 0]
+    start_finish: [255, 255, 0]
+    car_player: [0, 100, 255]
+    car_ai: [255, 100, 0]
+    car_npc: [200, 50, 50]
+    sensor_ray: [0, 255, 255, 128]
+    racing_line: [255, 255, 0, 128]
+
+race:
+  # Rubber-banding for trailing cars in the interactive race modes
+  catchup_enabled: false
