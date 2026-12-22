@@ -57,6 +57,9 @@ SUPPORTED_THEMES: tuple[str, ...] = (
     "dirt",
 )
 
+#: Distance (m) between starting-grid slots; longer than any car preset.
+GRID_SPACING = 6.0
+
 
 @dataclass
 class TrackGeneratorConfig:
@@ -555,16 +558,16 @@ class TrackGenerator:
         start_checkpoint: Checkpoint | None,
     ) -> tuple[list[Vec2], list[float]]:
         """
-        Generate a compact starting grid behind the start/finish gate.
+        Generate a staggered starting grid behind the start/finish gate.
 
-        Every slot stays comfortably inside the road width, and all cars
-        face the checkpoint direction.
+        Slot 0 (the training car) sits 5 m straight behind the gate.  The
+        other slots follow the centerline ``GRID_SPACING`` metres apart, so
+        cars never start overlapping, and face the local track direction.
         """
         positions: list[Vec2] = []
         angles: list[float] = []
 
         if start_checkpoint:
-            perp = vec2_perp(start_checkpoint.direction)
             lateral_spacing = min(1.5, max(0.5, road_width * 0.18))
             offsets = [
                 0.0,
@@ -573,16 +576,41 @@ class TrackGenerator:
                 -2.0 * lateral_spacing,
                 2.0 * lateral_spacing,
             ]
-            for i in range(5):
-                pos = vec2_add(start_checkpoint.position, vec2_mul(perp, offsets[i]))
-                pos = vec2_sub(pos, vec2_mul(start_checkpoint.direction, 5.0 + i * 2.5))
-                positions.append(pos)
-                angles.append(vec2_angle(start_checkpoint.direction))
+            loop = np.asarray(centerline[:-1])  # the last point repeats the first
+            gate = int(np.argmin(np.sum((loop - start_checkpoint.position) ** 2, axis=1)))
+            for i, offset in enumerate(offsets):
+                if i == 0:
+                    direction = start_checkpoint.direction
+                    point = vec2_sub(start_checkpoint.position, vec2_mul(direction, 5.0))
+                else:
+                    point, direction = self._point_behind(centerline, gate, 5.0 + i * GRID_SPACING)
+                positions.append(vec2_add(point, vec2_mul(vec2_perp(direction), offset)))
+                angles.append(vec2_angle(direction))
         else:
             for i in range(5):
-                positions.append(vec2(float(i * 2), 0.0))
+                positions.append(vec2(float(i * GRID_SPACING), 0.0))
                 angles.append(0.0)
         return positions, angles
+
+    @staticmethod
+    def _point_behind(centerline: list[Vec2], index: int, distance: float) -> tuple[Vec2, Vec2]:
+        """
+        Point and forward direction ``distance`` metres back along the loop
+        from centerline point ``index``.
+        """
+        count = len(centerline) - 1  # the last point repeats the first
+        direction = vec2_normalize(vec2_sub(centerline[index + 1], centerline[index]))
+        remaining = distance
+        for _ in range(count):
+            current, previous = centerline[index], centerline[(index - 1) % count]
+            step = vec2_distance(previous, current)
+            if step > 0.0:
+                direction = vec2_normalize(vec2_sub(current, previous))
+                if step >= remaining:
+                    return vec2_lerp(current, previous, remaining / step), direction
+            remaining -= step
+            index = (index - 1) % count
+        return centerline[index], direction
 
     @staticmethod
     def _get_theme_data(theme: str) -> dict[str, Any]:

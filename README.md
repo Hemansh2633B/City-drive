@@ -15,10 +15,10 @@ The distribution installs as **`city-drive-rl`** and imports as
 - deterministic procedural track generation with validation and themes,
 - configurable vehicle physics (drift, downforce, grip by surface),
 - scripted NPC AI profiles and race modes (one-vs-one, one-vs-four,
-  AI-vs-AI),
+  AI-vs-AI; used from Python),
 - telemetry recording, CSV/JSON export and replay playback,
 - PPO training and evaluation CLIs (Stable-Baselines3, optional extra),
-- an interactive racing shell and a live training viewer (Pygame, optional
+- an interactive driving shell and a live training viewer (Pygame, optional
   extra).
 
 ## Installation
@@ -89,7 +89,7 @@ obs, _, terminated, truncated, info = env.step(agent.act(obs))
 | Mode | Shape | Contents |
 | --- | --- | --- |
 | `vector` (default) | `(80,)` | fixed driving state — see `city_drive_rl.vector_observation_layout()` for the exact feature list |
-| `sensor` | `(num_rays + 6,)` | normalised raycast distances + 6 vehicle-state values |
+| `sensor` | `(num_rays + 6,)` | normalised distances to the road edges + 6 vehicle-state values |
 | `combined` | `(80 + num_rays + 6,)` | `vector` followed by `sensor` |
 | `image` | — | **not implemented**: the environment raises `ValueError` instead of returning placeholder pixels |
 
@@ -105,9 +105,10 @@ All emitted observations are finite and contained in the declared
 ### Rewards
 
 Reward coefficients live in `TrainingConfig.rewards` (defaults defined
-alongside the dataclass): progress per metre travelled, a speed bonus
-above 5 m/s, checkpoint and lap bonuses, collision penalties, off-road
-and backwards penalties, and a drift penalty.  `step()` returns the reward
+alongside the dataclass): progress along the track (paid only on the
+road), a speed bonus above 5 m/s, checkpoint and lap bonuses, and
+penalties for collisions, off-road time, driving backwards or the wrong
+way, drifting (`spin_penalty`) and idling.  `step()` returns the reward
 for that step; `info["reward"]` is the accumulated episode total.
 
 ### Termination and truncation
@@ -162,8 +163,8 @@ Installed entry points (equivalent subcommands exist on `city-drive`):
 | `city-drive-train` | PPO training (requires `rl` extra) or `--agent random` baseline |
 | `city-drive-eval` | evaluate `random` / `heuristic` / SB3 policies on benchmark seeds |
 | `city-drive-view` | watch an agent drive in a pygame window (`render` extra) |
-| `city-drive-game` | interactive racing shell: menus, races, replays (`render` extra) |
-| `city-drive` | dispatcher: `city-drive {train,eval,view,game,test}` |
+| `city-drive-game` | keyboard-driven shell for the training environment, with settings and telemetry recording (`render` extra) |
+| `city-drive` | dispatcher: `city-drive {train,eval,view,game,test}` (`train` without a command) |
 
 Examples:
 
@@ -172,7 +173,14 @@ city-drive-train --agent ppo --seed 42 --timesteps 200000
 city-drive-eval --agent heuristic --num-seeds 5
 city-drive-view --seed 12345 --agent heuristic --max-steps 2000
 city-drive game
+city-drive-eval --agent old/model.zip --dynamics legacy   # a 0.1.0 model
 ```
+
+## Upgrading from 0.1.0
+
+The default physics, observations and rewards changed.
+`TrainingConfig.legacy()`, or `--dynamics legacy` on the command line,
+reproduces 0.1.0; see [CHANGELOG.md](CHANGELOG.md).
 
 Training checkpoints are written as `model.zip` (Stable-Baselines3 native)
 plus a JSON metadata sidecar; evaluation reports per-episode rewards and
@@ -193,7 +201,7 @@ loading replay data you did not record yourself.
 python -m pip install -e '.[dev]'
 pytest                          # full suite
 pytest --cov=city_drive_rl      # with coverage
-ruff check src tests examples   # lint
+ruff check src tests examples scripts   # lint
 ```
 
 The suite covers determinism, physics/track/vehicle invariants, Gymnasium

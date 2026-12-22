@@ -59,6 +59,48 @@ def test_training_config_builds_from_args():
     assert config.curriculum["enabled"] is False
 
 
+@pytest.mark.parametrize("dynamics", ["v2", "legacy"])
+def test_dynamics_flag_selects_physics_reward_and_observations(dynamics):
+    config = train_cli.create_training_config(train_cli.parse_args(["--dynamics", dynamics]))
+    assert (config.dynamics, config.reward_version, config.observation_version) == (dynamics,) * 3
+    assert viewer_cli.parse_args(["--dynamics", dynamics]).dynamics == dynamics
+
+
+def test_recorded_dynamics_reads_the_run_next_to_a_checkpoint(tmp_path):
+    (tmp_path / "checkpoints").mkdir()
+    checkpoint = tmp_path / "checkpoints" / "city_drive_ppo_10_steps.zip"
+    assert train_cli.recorded_dynamics(str(checkpoint)) is None
+    # 0.1.0 runs did not record it.
+    (tmp_path / "run_config.json").write_text(json.dumps({"seed": "1"}))
+    assert train_cli.recorded_dynamics(str(checkpoint)) == "legacy"
+    (tmp_path / "run_config.json").write_text(json.dumps({"dynamics": "v2"}))
+    assert train_cli.recorded_dynamics(str(tmp_path / "final_model.zip")) == "v2"
+
+
+@pytest.mark.parametrize("dynamics", ["v2", "legacy"])
+def test_eval_warns_when_dynamics_differ_from_training(tmp_path, monkeypatch, capsys, dynamics):
+    (tmp_path / "run_config.json").write_text(json.dumps({"seed": "1"}))  # a 0.1.0 run
+    monkeypatch.setattr(
+        evaluate_cli, "create_agent",
+        lambda name, env: evaluate_cli.RandomAgent(env.action_space),
+    )
+    evaluate_cli.main([
+        "--agent", str(tmp_path / "final_model.zip"), "--dynamics", dynamics,
+        "--seeds", "1", "--max-steps", "5", "--output", str(tmp_path / "out"),
+    ])
+    warned = "was trained with --dynamics legacy" in capsys.readouterr().out
+    assert warned == (dynamics == "v2")
+
+
+def test_random_training_baseline_is_reproducible(tmp_path):
+    def rewards(name):
+        train_cli.main(["--agent", "random", "--seed", "3", "--timesteps", "150",
+                        "--max-steps", "150", "--output", str(tmp_path / name)])
+        return (tmp_path / name / "metrics.csv").read_text()
+
+    assert rewards("a") == rewards("b")
+
+
 # --------------------------------------------------------------------------
 # evaluate
 # --------------------------------------------------------------------------
@@ -87,6 +129,31 @@ def test_evaluate_heuristic_run_writes_results(tmp_path):
     assert 0.0 <= summary["completion_rate"] <= 1.0
     assert "win_rate" not in summary
     assert (tmp_path / "eval-out" / "evaluation.csv").is_file()
+
+
+def test_evaluate_options_reach_the_environment(tmp_path):
+    def run(name, *options):
+        out = tmp_path / name
+        assert evaluate_cli.main(
+            ["--agent", "random", "--seeds", "42", "--max-steps", "200",
+             "--output", str(out), *options]
+        ) == 0
+        return json.loads((out / "evaluation.json").read_text())
+
+    default = run("default")
+    again = run("again")
+    legacy = run("legacy", "--dynamics", "legacy")
+    speedster = run("speedster", "--vehicle", "speedster")
+
+    assert (default["dynamics"], default["vehicle"]) == ("v2", "balanced")
+    assert (legacy["dynamics"], speedster["vehicle"]) == ("legacy", "speedster")
+    # Random episodes are reproducible, and each option changes the drive.
+    assert again["results"] == default["results"]
+    assert legacy["results"][0]["reward"] != default["results"][0]["reward"]
+    assert speedster["results"][0]["reward"] != default["results"][0]["reward"]
+    result = default["results"][0]
+    assert result["step_limit_reached"] or result["end_reason"]
+    assert "end_reason" in (tmp_path / "default" / "evaluation.csv").read_text().splitlines()[0]
 
 
 def test_evaluate_invalid_budget_exits():

@@ -54,6 +54,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Observation mode (heuristic requires vector/combined)",
     )
     parser.add_argument(
+        "--dynamics", choices=["v2", "legacy"], default="v2",
+        help="v2, or legacy to reproduce city-drive-rl 0.1.0",
+    )
+    parser.add_argument(
         "--config", default=None, help="Optional YAML config file"
     )
     return parser.parse_args(argv)
@@ -67,7 +71,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     game_config = load_config(args.config)
-    config = TrainingConfig(
+    make_config = TrainingConfig.legacy if args.dynamics == "legacy" else TrainingConfig
+    config = make_config(
         observation_mode=ObservationMode(args.obs_mode),
         action_mode=ActionMode.CONTINUOUS,
         track_theme=args.theme,

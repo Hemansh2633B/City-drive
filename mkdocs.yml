@@ -37,6 +37,7 @@ nav:
   - Security: security.md
   - Telemetry & Replays: telemetry.md
   - Command line: cli.md
+  - Performance: performance.md
   - API reference:
       - Top-level package: api/package.md
       - Core: api/core.md

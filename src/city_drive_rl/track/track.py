@@ -37,6 +37,23 @@ class TrackSegment:
     corner_direction: int = 0  # -1 for left, 1 for right
 
 
+def _segment_from_dict(data: dict[str, Any]) -> TrackSegment:
+    """Rebuild a segment, deriving its boundaries from the centerline and width."""
+    start = vec2(data['start'][0], data['start'][1])
+    end = vec2(data['end'][0], data['end'][1])
+    offset = vec2_mul(vec2_perp(vec2_normalize(vec2_sub(end, start))), data['width'] * 0.5)
+    return TrackSegment(
+        start=start,
+        end=end,
+        width=data['width'],
+        left_boundary=(vec2_add(start, offset), vec2_add(end, offset)),
+        right_boundary=(vec2_sub(start, offset), vec2_sub(end, offset)),
+        segment_type=data['type'],
+        corner_radius=data['corner_radius'],
+        corner_direction=data['corner_direction'],
+    )
+
+
 @dataclass
 class Checkpoint:
     """Race checkpoint with position and direction."""
@@ -283,19 +300,7 @@ class Track:
             track.centerline = [vec2(float(p[0]), float(p[1])) for p in data['centerline']]
         except (TypeError, ValueError, IndexError) as exc:
             raise ValueError(f"Invalid centerline in track data: {exc}") from exc
-        track.segments = [
-            TrackSegment(
-                start=vec2(s['start'][0], s['start'][1]),
-                end=vec2(s['end'][0], s['end'][1]),
-                width=s['width'],
-                left_boundary=(vec2(0, 0), vec2(0, 0)),  # Will be rebuilt
-                right_boundary=(vec2(0, 0), vec2(0, 0)),
-                segment_type=s['type'],
-                corner_radius=s['corner_radius'],
-                corner_direction=s['corner_direction']
-            )
-            for s in data.get('segments', [])
-        ]
+        track.segments = [_segment_from_dict(s) for s in data.get('segments', [])]
         track.checkpoints = [
             Checkpoint(
                 position=vec2(c['position'][0], c['position'][1]),

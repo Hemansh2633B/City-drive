@@ -15,6 +15,7 @@ step, so a force applied before a step acts over the full ``dt``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -361,6 +362,13 @@ class PhysicsWorld:
 
         poly_a = body_a.get_corners()
         poly_b = body_b.get_corners()
+        # Boxes whose circumscribed circles are apart cannot overlap.
+        offset = (poly_a[0] + poly_a[2] - poly_b[0] - poly_b[2]) * 0.5
+        reach = 0.5 * (
+            math.hypot(*(poly_a[2] - poly_a[0])) + math.hypot(*(poly_b[2] - poly_b[0]))
+        )
+        if math.hypot(*offset) > reach + 1e-6:
+            return None
         colliding, normal, penetration = sat_collision(poly_a, poly_b)
         if not colliding:
             return None
@@ -390,60 +398,51 @@ class PhysicsWorld:
         friction = min(body_a.material.friction, body_b.material.friction)
         restitution = max(body_a.material.restitution, body_b.material.restitution)
 
-        rv = info.relative_velocity
-        vel_along_normal = vec2_dot(rv, info.normal)
-        if vel_along_normal > 0:
-            return  # separating
-
         inv_mass_sum = body_a.inv_mass + body_b.inv_mass
         if inv_mass_sum == 0:
             return  # both static
 
         ra = vec2_sub(info.point, body_a.position)
         rb = vec2_sub(info.point, body_b.position)
-        ra_cross_n = ra[0] * info.normal[1] - ra[1] * info.normal[0]
-        rb_cross_n = rb[0] * info.normal[1] - rb[1] * info.normal[0]
-        inv_inertia_sum = (
-            body_a.inv_inertia * ra_cross_n * ra_cross_n
-            + body_b.inv_inertia * rb_cross_n * rb_cross_n
-        )
 
-        j = -(1 + restitution) * vel_along_normal
-        j /= inv_mass_sum + inv_inertia_sum
+        def contact_velocity() -> Vec2:
+            """Velocity of B relative to A at the contact point, spin included."""
+            wa, wb = body_a.angular_velocity, body_b.angular_velocity
+            return vec2(
+                body_b.velocity[0] - wb * rb[1] - body_a.velocity[0] + wa * ra[1],
+                body_b.velocity[1] + wb * rb[0] - body_a.velocity[1] - wa * ra[0],
+            )
 
-        impulse = vec2_mul(info.normal, j)
-        if not body_a.is_static:
-            body_a.velocity = vec2_sub(body_a.velocity, vec2_mul(impulse, body_a.inv_mass))
-            body_a.angular_velocity -= ra_cross_n * j * body_a.inv_inertia
-            body_a._corners_dirty = True
-        if not body_b.is_static:
-            body_b.velocity = vec2_add(body_b.velocity, vec2_mul(impulse, body_b.inv_mass))
-            body_b.angular_velocity += rb_cross_n * j * body_b.inv_inertia
-            body_b._corners_dirty = True
+        def apply(direction: Vec2, magnitude: float) -> None:
+            """Push B (and pull A) along ``direction`` at the contact point."""
+            impulse = vec2_mul(direction, magnitude)
+            body_a.apply_impulse(vec2_mul(impulse, -1.0), info.point)
+            body_b.apply_impulse(impulse, info.point)
+
+        def effective_mass(direction: Vec2) -> float:
+            """Impulse needed per unit change of contact velocity along ``direction``."""
+            ra_cross = ra[0] * direction[1] - ra[1] * direction[0]
+            rb_cross = rb[0] * direction[1] - rb[1] * direction[0]
+            return 1.0 / (
+                inv_mass_sum
+                + body_a.inv_inertia * ra_cross * ra_cross
+                + body_b.inv_inertia * rb_cross * rb_cross
+            )
+
+        vel_along_normal = vec2_dot(contact_velocity(), info.normal)
+        if vel_along_normal > 0:
+            return  # separating
+        j = -(1 + restitution) * vel_along_normal * effective_mass(info.normal)
+        apply(info.normal, j)
 
         # Friction impulse along the tangential direction.
-        rv = vec2_sub(body_b.velocity, body_a.velocity)
+        rv = contact_velocity()
         tangent = vec2_sub(rv, vec2_mul(info.normal, vec2_dot(rv, info.normal)))
         tangent_len = vec2_length(tangent)
         if tangent_len > 1e-6:
             tangent = vec2_mul(tangent, 1.0 / tangent_len)
-            jt = -vec2_dot(rv, tangent)
-            jt /= inv_mass_sum + inv_inertia_sum
-            jt = clamp(jt, -j * friction, j * friction)
-
-            friction_impulse = vec2_mul(tangent, jt)
-            if not body_a.is_static:
-                body_a.velocity = vec2_sub(
-                    body_a.velocity, vec2_mul(friction_impulse, body_a.inv_mass)
-                )
-                ra_cross_t = ra[0] * tangent[1] - ra[1] * tangent[0]
-                body_a.angular_velocity -= ra_cross_t * jt * body_a.inv_inertia
-            if not body_b.is_static:
-                body_b.velocity = vec2_add(
-                    body_b.velocity, vec2_mul(friction_impulse, body_b.inv_mass)
-                )
-                rb_cross_t = rb[0] * tangent[1] - rb[1] * tangent[0]
-                body_b.angular_velocity += rb_cross_t * jt * body_b.inv_inertia
+            jt = -vec2_dot(rv, tangent) * effective_mass(tangent)
+            apply(tangent, clamp(jt, -j * friction, j * friction))
 
         # Positional correction (split by inverse mass).
         if info.penetration > 0.001:
@@ -485,6 +484,10 @@ class PhysicsWorld:
         for _ in range(substeps):
             for body in self.bodies:
                 body.integrate(sub_dt)
+
+            # No contacts are possible with fewer than two bodies.
+            if len(self.bodies) + len(self.static_bodies) < 2:
+                continue
 
             self._build_spatial_hash()
             pairs = self._get_potential_pairs()

@@ -30,8 +30,8 @@ from city_drive_rl.ai.training_env import (
     TrainingConfig,
 )
 from city_drive_rl.core.config import Config, SimulationContext
-from city_drive_rl.core.math import Vec2, point_line_distance, vec2
-from city_drive_rl.core.physics import PhysicsMaterial, PhysicsWorld, RigidBody
+from city_drive_rl.core.math import Vec2, vec2
+from city_drive_rl.core.physics import PhysicsWorld, RigidBody
 from city_drive_rl.modes.race_system import (
     RaceConfig,
     RaceManager,
@@ -39,9 +39,10 @@ from city_drive_rl.modes.race_system import (
     RaceState,
 )
 from city_drive_rl.track.generator import TrackGenerator, TrackGeneratorConfig
+from city_drive_rl.track.geometry import TrackGeometry
 from city_drive_rl.track.track import Track
 from city_drive_rl.vehicles.presets import get_vehicle_preset
-from city_drive_rl.vehicles.vehicle import Vehicle
+from city_drive_rl.vehicles.vehicle import Vehicle, create_vehicle_body
 
 __all__ = [
     "RaceMode",
@@ -129,6 +130,8 @@ class BaseRaceMode:
         self.npc_ais: list[NPCAI] = []
 
         self.race_manager: RaceManager | None = None
+        self._contacts: set[tuple[int, int]] = set()  # bodies touching last step
+        self._geometry: tuple[Track, TrackGeometry] | None = None  # surface cache
 
         self.running = False
         self.paused = False
@@ -162,6 +165,8 @@ class BaseRaceMode:
 
         self.sim_context = SimulationContext(self.game_config, race_seed)
         self.physics_world = PhysicsWorld(self.game_config, self.sim_context.get_rng("physics"))
+        self.vehicles, self.vehicle_bodies, self.npc_ais = [], [], []
+        self._contacts = set()
 
         self.track_generator = TrackGenerator(TrackGeneratorConfig())
         complexity = self.config.complexity if self.config.complexity is not None else 0.5
@@ -250,10 +255,14 @@ class BaseRaceMode:
                     float(player_input.get("steering", 0.0)),
                     bool(player_input.get("boost", False)),
                 )
-            for npc_ai, vehicle in zip(self.npc_ais, self.vehicles[1:]):
+            for npc_ai in self.npc_ais:
                 decision = npc_ai.update(dt, self.vehicles)
-                vehicle.set_input(
-                    decision.throttle, decision.brake, decision.steering, decision.boost
+                npc_ai.vehicle.set_input(
+                    decision.throttle,
+                    decision.brake,
+                    decision.steering,
+                    decision.boost,
+                    reverse=decision.reverse,
                 )
         else:
             # Inputs stay locked until the lights go out.
@@ -262,17 +271,21 @@ class BaseRaceMode:
 
         # Accumulate forces from the current state, then integrate.
         for vehicle in self.vehicles:
-            vehicle.apply_forces()
+            vehicle.apply_forces(dt)
         collisions = self.physics_world.step(dt)
 
         # Sync vehicle states and count contacts per vehicle.
         for vehicle in self.vehicles:
             surface_type, on_road = self._get_surface_at_position(vehicle.state.position)
             vehicle.step(dt, surface_type, on_road)
-        for col in collisions:
+        # A collision is counted when two bodies start touching, not once per
+        # physics substep while they stay in contact.
+        contacts = {(col.body_a, col.body_b) for col in collisions}
+        for pair in contacts - self._contacts:
             for vehicle in self.vehicles:
-                if col.body_a == vehicle.body.id or col.body_b == vehicle.body.id:
+                if vehicle.body.id in pair:
                     vehicle.state.collision_count += 1
+        self._contacts = contacts
 
         if self.race_manager is not None:
             self.race_manager.update(dt, sim_time)
@@ -295,14 +308,12 @@ class BaseRaceMode:
         Returns the track theme within half the road width (10% tolerance)
         and the theme's ``*_offroad`` surface outside it.
         """
-        if self.track is None or len(self.track.centerline) < 2:
+        if self.track is None or len(self.track.centerline) < 3:
             return "asphalt", True
 
-        centerline = self.track.centerline
-        min_dist = min(
-            point_line_distance(position, centerline[i], centerline[i + 1])
-            for i in range(len(centerline) - 1)
-        )
+        if self._geometry is None or self._geometry[0] is not self.track:
+            self._geometry = (self.track, TrackGeometry(self.track))
+        min_dist = self._geometry[1].distance(position)
         half_width = self.track.road_width * 0.5
         on_road = min_dist <= half_width * 1.1
         if on_road:
@@ -405,12 +416,7 @@ class OneVOneMode(BaseRaceMode):
 
         player_rng = self.sim_context.get_rng("player")
         player_config = get_vehicle_preset(self.config.player_vehicle_preset)
-        player_body = RigidBody(
-            mass=player_config.mass,
-            width=player_config.width,
-            height=player_config.length,
-            material=PhysicsMaterial(friction=1.0, restitution=0.1),
-        )
+        player_body = create_vehicle_body(player_config)
         self.physics_world.add_body(player_body)
         player_vehicle = Vehicle(player_config, player_body, player_rng)
         player_vehicle.state.name = "Player"
@@ -421,12 +427,7 @@ class OneVOneMode(BaseRaceMode):
 
         opp_rng = self.sim_context.get_rng("opponent_0")
         opp_config = get_vehicle_preset(self.config.vehicle_preset)
-        opp_body = RigidBody(
-            mass=opp_config.mass,
-            width=opp_config.width,
-            height=opp_config.length,
-            material=PhysicsMaterial(friction=1.0, restitution=0.1),
-        )
+        opp_body = create_vehicle_body(opp_config)
         self.physics_world.add_body(opp_body)
         opp_vehicle = Vehicle(opp_config, opp_body, opp_rng)
         opp_vehicle.state.name = "Opponent"
@@ -457,12 +458,7 @@ class OneVFourMode(BaseRaceMode):
 
         player_rng = self.sim_context.get_rng("player")
         player_config = get_vehicle_preset(self.config.player_vehicle_preset)
-        player_body = RigidBody(
-            mass=player_config.mass,
-            width=player_config.width,
-            height=player_config.length,
-            material=PhysicsMaterial(friction=1.0, restitution=0.1),
-        )
+        player_body = create_vehicle_body(player_config)
         self.physics_world.add_body(player_body)
         player_vehicle = Vehicle(player_config, player_body, player_rng)
         player_vehicle.state.name = "Player"
@@ -483,12 +479,7 @@ class OneVFourMode(BaseRaceMode):
             variation = 1.0 + (i - 1.5) * 0.05  # -7.5% .. +7.5%
             opp_config.top_speed *= variation
             opp_config.acceleration *= variation
-            opp_body = RigidBody(
-                mass=opp_config.mass,
-                width=opp_config.width,
-                height=opp_config.length,
-                material=PhysicsMaterial(friction=1.0, restitution=0.1),
-            )
+            opp_body = create_vehicle_body(opp_config)
             self.physics_world.add_body(opp_body)
             opp_vehicle = Vehicle(opp_config, opp_body, opp_rng)
             opp_vehicle.state.name = f"Opponent {i + 1}"
@@ -530,12 +521,7 @@ class AIVsAIMode(BaseRaceMode):
             variation = 1.0 + (i - (self.num_ai - 1) / 2) * 0.03
             veh_config.top_speed *= variation
             veh_config.acceleration *= variation
-            veh_body = RigidBody(
-                mass=veh_config.mass,
-                width=veh_config.width,
-                height=veh_config.length,
-                material=PhysicsMaterial(friction=1.0, restitution=0.1),
-            )
+            veh_body = create_vehicle_body(veh_config)
             self.physics_world.add_body(veh_body)
             vehicle = Vehicle(veh_config, veh_body, veh_rng)
             vehicle.state.name = f"AI {i + 1}"

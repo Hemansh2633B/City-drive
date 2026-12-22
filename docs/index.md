@@ -12,7 +12,7 @@ reproducible driving and reinforcement-learning work.
   reproducible string or integer seeds.
 - **Configurable vehicle physics** — grip per surface, drift, downforce,
   boost — and five built-in vehicle presets.
-- **Race modes and scripted NPC AI** for interactive play and benchmarks.
+- **Race modes and scripted NPC AI** (Python API) for benchmarks and games.
 - **Telemetry and replay** in plain JSON/CSV with an explicit format
   version.
 - **Training and evaluation CLIs** built on Stable-Baselines3 (optional).
@@ -29,6 +29,7 @@ reproducible driving and reinforcement-learning work.
 | [Security](security.md) | YAML parsing, replay trust boundaries, reporting |
 | [Telemetry & Replays](telemetry.md) | recording, export, playback |
 | [Command line](cli.md) | `city-drive*` entry points |
+| [Performance](performance.md) | throughput measurements and how to repeat them |
 | [API reference](api/package.md) | every public callable, generated from docstrings |
 
 ## Design notes

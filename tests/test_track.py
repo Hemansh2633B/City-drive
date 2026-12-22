@@ -5,12 +5,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from city_drive_rl.core.math import point_line_distance
 from city_drive_rl.track.generator import (
     SUPPORTED_THEMES,
     TrackGenerator,
     TrackGeneratorConfig,
 )
 from city_drive_rl.track.track import Track
+from city_drive_rl.vehicles.presets import get_vehicle_preset, list_vehicle_presets
 
 
 @pytest.fixture
@@ -78,6 +80,9 @@ def test_serialization_roundtrip(generator):
     assert restored.theme == track.theme
     assert np.allclose(np.asarray(restored.centerline), np.asarray(track.centerline))
     assert len(restored.checkpoints) == len(track.checkpoints)
+    for segment, original in zip(restored.segments, track.segments):
+        assert np.allclose(segment.left_boundary, original.left_boundary)
+        assert np.allclose(segment.right_boundary, original.right_boundary)
 
 
 def test_from_dict_rejects_missing_keys_and_bad_types():
@@ -110,3 +115,23 @@ def test_checkpoints_are_indexed_and_start_finish_first(generator):
     assert track.checkpoints[0].is_start_finish
     for index, checkpoint in enumerate(track.checkpoints):
         assert checkpoint.index == index
+
+
+@pytest.mark.parametrize("seed", [3, 11, 42, "grid"])
+def test_starting_grid_has_no_overlapping_cars(generator, seed):
+    track = generator.generate(seed, road_width=8.0)
+    longest = max(get_vehicle_preset(n).length for n in list_vehicle_presets())
+    positions = track.start_positions
+    for i, first in enumerate(positions):
+        for second in positions[i + 1 :]:
+            assert np.linalg.norm(first - second) > longest
+
+    widest = max(get_vehicle_preset(n).width for n in list_vehicle_presets())
+    for position, angle in zip(positions, track.start_angles):
+        offset = min(
+            point_line_distance(position, track.centerline[i], track.centerline[i + 1])
+            for i in range(len(track.centerline) - 1)
+        )
+        assert offset <= track.road_width * 0.5 - widest * 0.5 + 0.1
+        heading = np.array([np.cos(angle), np.sin(angle)])
+        assert np.dot(heading, track.checkpoints[0].direction) > 0.5

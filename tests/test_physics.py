@@ -91,6 +91,37 @@ def test_overlapping_bodies_report_collision(world):
     assert collisions, "overlapping bodies must collide"
 
 
+def _kinetic_energy(body):
+    return 0.5 * body.mass * float(body.velocity @ body.velocity) + 0.5 * (
+        body.inertia * body.angular_velocity**2
+    )
+
+
+def test_collisions_never_add_energy(world):
+    """Friction once ignored rotation in its effective mass and overshot."""
+    rng = np.random.default_rng(0)
+    checked = 0
+    for _ in range(200):
+        world.clear()
+        a = RigidBody(mass=1000.0, width=4.5, height=1.8, position=vec2(0.0, 0.0))
+        b = RigidBody(
+            mass=1000.0, width=4.5, height=1.8,
+            position=vec2(*rng.uniform([2.0, -2.0], [4.6, 2.0])),
+        )
+        for body, speed in ((a, 25.0), (b, 18.0)):
+            world.add_body(body)
+            body.angle = float(rng.uniform(-0.3, 0.3))
+            body.velocity = vec2(speed, rng.uniform(-3.0, 3.0))
+            body.angular_velocity = float(rng.uniform(-1.0, 1.0))
+        before = _kinetic_energy(a) + _kinetic_energy(b)
+        momentum = a.velocity + b.velocity
+        for info in world.step(1e-6):
+            checked += 1
+            assert _kinetic_energy(a) + _kinetic_energy(b) <= before * (1 + 1e-6)
+            assert np.allclose(a.velocity + b.velocity, momentum)
+    assert checked > 50
+
+
 def test_raycast_hits_and_misses(world):
     wall = RigidBody(
         mass=0.0, width=10.0, height=1.0, position=vec2(0.0, 10.0), is_static=True

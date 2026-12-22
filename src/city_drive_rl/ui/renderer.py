@@ -12,7 +12,6 @@ import pygame
 
 from city_drive_rl.core.math import (
     Vec2,
-    get_rect_corners,
     vec2,
     vec2_add,
     vec2_dot,
@@ -409,7 +408,9 @@ class Renderer:
             self.screen.blit(rotated, rect)
         else:
             # Fallback: draw rectangle
-            w, h = int(vehicle.config.width * self.camera.zoom), int(vehicle.config.length * self.camera.zoom)
+            # The body's x axis is the heading (0.1.0 bodies were turned 90°).
+            w = int(vehicle.body.width * self.camera.zoom)
+            h = int(vehicle.body.height * self.camera.zoom)
             surf = pygame.Surface((w, h), pygame.SRCALPHA)
             pygame.draw.rect(surf, color, (0, 0, w, h), border_radius=3)
             # Front indicator
@@ -451,10 +452,7 @@ class Renderer:
     def _render_hitboxes(self) -> None:
         """Render vehicle hitboxes."""
         for vehicle in self.vehicles:
-            corners = get_rect_corners(
-                vehicle.state.position[0], vehicle.state.position[1],
-                vehicle.config.width, vehicle.config.length, vehicle.state.angle
-            )
+            corners = vehicle.body.get_corners()
             screen_corners = [self.camera.world_to_screen(c) for c in corners]
             pygame.draw.lines(self.screen, (255, 0, 255), True, screen_corners, 1)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 
+import numpy as np
 import pytest
 
 if importlib.util.find_spec("pygame") is None:
@@ -11,9 +12,15 @@ if importlib.util.find_spec("pygame") is None:
 
 import pygame  # noqa: E402
 
+from city_drive_rl.ai.training_env import RacingEnv  # noqa: E402
 from city_drive_rl.core.config import load_config  # noqa: E402
+from city_drive_rl.core.math import vec2  # noqa: E402
+from city_drive_rl.core.physics import PhysicsWorld  # noqa: E402
+from city_drive_rl.core.random import DeterministicRNG  # noqa: E402
 from city_drive_rl.ui.menus import MenuManager  # noqa: E402
 from city_drive_rl.ui.renderer import Renderer  # noqa: E402
+from city_drive_rl.vehicles.presets import get_vehicle_preset  # noqa: E402
+from city_drive_rl.vehicles.vehicle import Vehicle, create_vehicle_body  # noqa: E402
 
 
 @pytest.fixture
@@ -82,3 +89,41 @@ def test_seed_entry_menu_accepts_text(renderer):
     manager.handle_event(_key(pygame.KEYDOWN, pygame.K_RETURN))  # Random Seed
     # The race starts and menus clear after seed entry.
     assert not manager.is_menu_open()
+
+
+def test_hitbox_outline_follows_the_physics_body(renderer):
+    world = PhysicsWorld(load_config(), DeterministicRNG(1))
+    config = get_vehicle_preset("balanced")
+    body = create_vehicle_body(config)
+    world.add_body(body)
+    vehicle = Vehicle(config, body, DeterministicRNG(2))
+    vehicle.reset(vec2(0.0, 0.0), 0.0)  # heading along screen x
+    renderer.set_vehicles([vehicle])
+    renderer.camera.zoom = 20.0
+
+    renderer.screen.fill((0, 0, 0))
+    renderer._render_hitboxes()
+
+    ys, xs = np.nonzero(np.all(pygame.surfarray.array3d(renderer.screen) == (255, 0, 255), axis=2).T)
+    assert xs.max() - xs.min() > 1.5 * (ys.max() - ys.min())
+
+
+def test_training_view_is_oriented_like_the_game():
+    """Positive steering turns right; the training view once mirrored it."""
+    env = RacingEnv(render_mode="rgb_array")
+
+    def car_centre():
+        frame = env.render()[142:]  # below the HUD
+        rows, columns = np.nonzero(np.all(frame == (77, 170, 255), axis=2))
+        return float(columns.mean()), float(rows.mean())
+
+    try:
+        env.reset(seed=3)
+        x0, y0 = car_centre()
+        env.vehicle.state.position = env.vehicle.state.position + vec2(0.0, 30.0)
+        x1, y1 = car_centre()
+    finally:
+        env.close()
+        pygame.quit()
+
+    assert y1 > y0 + 5.0 and abs(x1 - x0) < 2.0

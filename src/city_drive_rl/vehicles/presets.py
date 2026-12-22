@@ -44,7 +44,8 @@ VEHICLE_PRESETS: dict[str, VehicleConfig] = {
         length=4.3,
         drift_factor=0.5,
         drag_coefficient=0.28,
-        downforce=0.0
+        downforce=0.0,
+        traction_control=0.5
     ),
     "gripper": VehicleConfig(
         top_speed=35.0,
@@ -57,7 +58,8 @@ VEHICLE_PRESETS: dict[str, VehicleConfig] = {
         length=4.7,
         drift_factor=0.15,
         drag_coefficient=0.38,
-        downforce=500.0
+        downforce=500.0,
+        drive_bias=0.4
     ),
     # Additional presets for variety
     "drift_king": VehicleConfig(
@@ -71,7 +73,10 @@ VEHICLE_PRESETS: dict[str, VehicleConfig] = {
         length=4.4,
         drift_factor=0.7,
         drag_coefficient=0.30,
-        downforce=0.0
+        downforce=0.0,
+        traction_control=0.0,
+        rear_grip_bias=1.0,
+        stability_assist=0.6
     ),
     "rookie": VehicleConfig(
         top_speed=30.0,
@@ -84,7 +89,8 @@ VEHICLE_PRESETS: dict[str, VehicleConfig] = {
         length=4.6,
         drift_factor=0.1,
         drag_coefficient=0.35,
-        downforce=200.0
+        downforce=200.0,
+        drive_bias=1.0
     )
 }
 

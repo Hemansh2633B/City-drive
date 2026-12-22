@@ -7,6 +7,7 @@ quality. It deliberately does not report race position or win rate.
 
 import argparse
 import csv
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -22,7 +23,10 @@ from city_drive_rl.ai.training_env import (
     TrainingConfig,
     make_racing_env,
 )
+from city_drive_rl.cli.train import recorded_dynamics
 from city_drive_rl.core.config import load_config
+from city_drive_rl.vehicles.presets import list_vehicle_presets
+from city_drive_rl.vehicles.vehicle import DYNAMICS_MODELS
 
 __all__ = [
     "main",
@@ -53,6 +57,12 @@ class RandomAgent:
 
     def __init__(self, action_space):
         self.action_space = action_space
+
+    def seed(self, seed: int | str) -> None:
+        """Reseed the sampler so each evaluation episode can be reproduced."""
+        if isinstance(seed, str):
+            seed = int.from_bytes(hashlib.sha256(seed.encode("utf-8")).digest()[:4], "big")
+        self.action_space.seed(int(seed) % 2**32)
 
     def act(self, obs):
         return self.action_space.sample()
@@ -150,6 +160,8 @@ def run_episode(
         raise ValueError("max_steps must be at least 1")
 
     obs, info = env.reset(seed=seed)
+    if isinstance(agent, RandomAgent):
+        agent.seed(seed)
     total_reward = 0.0
     steps = 0
     terminated = False
@@ -183,6 +195,7 @@ def run_episode(
         "terminated": bool(terminated),
         "truncated": bool(truncated),
         "step_limit_reached": step_limit_reached,
+        "end_reason": info.get("termination_reason") or info.get("truncation_reason"),
         "collision_count": int(info.get("collision_count", 0) or 0),
         "offroad_time": float(
             info.get("total_offroad_time", info.get("offroad_time", 0.0)) or 0.0
@@ -297,8 +310,12 @@ def parse_args(argv=None):
     parser.add_argument("--config", type=str, default=None, help="Config file path")
     parser.add_argument("--output", type=str, default="evaluation_results")
     parser.add_argument(
-        "--vehicle", choices=["balanced", "speedster", "gripper", "drift_king", "rookie"],
-        default="balanced",
+        "--vehicle", choices=list_vehicle_presets(), default="balanced",
+        help="Vehicle preset to drive",
+    )
+    parser.add_argument(
+        "--dynamics", choices=DYNAMICS_MODELS, default="v2",
+        help="Physics model; 'legacy' reproduces 0.1.0 (use it for 0.1.0 models)",
     )
     parser.add_argument(
         "--theme",
@@ -338,7 +355,10 @@ def main(argv=None):
                 for i in range(len(seeds) + 1, args.num_seeds + 1)
             )
 
-    train_config = TrainingConfig()
+    train_config = (
+        TrainingConfig.legacy() if args.dynamics == "legacy" else TrainingConfig()
+    )
+    train_config.vehicle_preset = args.vehicle
     train_config.observation_mode = ObservationMode(args.obs_mode)
     train_config.action_mode = ActionMode(args.action_mode)
     train_config.max_episode_steps = args.max_steps
@@ -351,12 +371,23 @@ def main(argv=None):
     finally:
         env.close()
 
+    if args.agent not in ("random", "heuristic"):
+        previous = recorded_dynamics(args.agent)
+        if previous is not None and previous != args.dynamics:
+            print(
+                f"Warning: {args.agent} was trained with --dynamics {previous}, "
+                f"but this evaluation uses --dynamics {args.dynamics}. Pass "
+                f"--dynamics {previous} to evaluate it under the same rules."
+            )
+
     print(f"Evaluating {args.agent} on {len(seeds)} seed(s)...")
     print(f"Seeds: {seeds}")
     summary = evaluate_agent(
         agent, seeds, train_config, game_config, render=args.render,
         max_steps=args.max_steps, episodes_per_seed=args.episodes_per_seed,
     )
+    summary["dynamics"] = args.dynamics
+    summary["vehicle"] = args.vehicle
 
     print("\n=== EVALUATION SUMMARY ===")
     print(f"Episodes tested: {summary['num_episodes']}")
@@ -381,7 +412,8 @@ def main(argv=None):
         fields = [
             "seed", "reward", "steps", "laps_completed", "target_laps",
             "best_lap_time", "completed", "terminated", "truncated",
-            "step_limit_reached", "collision_count", "offroad_time", "track_valid",
+            "step_limit_reached", "end_reason", "collision_count", "offroad_time",
+            "track_valid",
         ]
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()

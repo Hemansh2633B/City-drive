@@ -30,12 +30,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if command in ("-h", "--help", "help"):
         print(
-            "usage: city-drive {train|eval|view|test} [options]\n\n"
+            "usage: city-drive {train|eval|view|game|test} [options]\n\n"
             "  train   Train a PPO policy (requires the 'rl' extra)\n"
             "  eval    Evaluate a policy on benchmark seeds\n"
             "  view    Watch a policy drive in a pygame window (requires 'render')\n"
             "  game    Interactive racing shell: menus, races, replays (requires 'render')\n"
-            "  test    Run the test suite (requires the 'dev' extra)\n"
+            "  test    Run the test suite (requires the 'dev' extra)\n\n"
+            "Without a command, city-drive runs train.\n"
         )
         return 0
     if command not in _COMMANDS:
