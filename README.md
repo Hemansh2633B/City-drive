@@ -15,7 +15,8 @@ The distribution installs as **`city-drive-rl`** and imports as
 - deterministic procedural track generation with validation and themes,
 - configurable vehicle physics (drift, downforce, grip by surface),
 - scripted NPC AI profiles and race modes (one-vs-one, one-vs-four,
-  AI-vs-AI; used from Python),
+  AI-vs-AI; used from Python), run as time trials by default: one track,
+  no contact between cars, ranked by time to the finish,
 - telemetry recording, CSV/JSON export and replay playback,
 - PPO training and evaluation CLIs (Stable-Baselines3, optional extra),
 - an interactive driving shell and a live training viewer (Pygame, optional

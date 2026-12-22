@@ -182,6 +182,7 @@ def run_episode(
     step_limit_reached = bool(
         not terminated and not truncated and steps >= max_steps
     )
+    completed = laps_completed >= target_laps
 
     return {
         "seed": seed,
@@ -191,7 +192,9 @@ def run_episode(
         "target_laps": target_laps,
         "best_lap_time": raw_best_lap if raw_best_lap > 0 else None,
         "lap_times": lap_times,
-        "completed": laps_completed >= target_laps,
+        "completed": completed,
+        # Seconds from the start to the end of the last lap.
+        "finish_time": float(info["race_time"]) if completed else None,
         "terminated": bool(terminated),
         "truncated": bool(truncated),
         "step_limit_reached": step_limit_reached,
@@ -249,7 +252,8 @@ def evaluate_agent(
                 print(
                     f"  Reward: {result['reward']:.2f}, "
                     f"Laps: {result['laps_completed']}/{result['target_laps']}, "
-                    f"Best lap: {best}, Track complete: {result['completed']}"
+                    f"Best lap: {best}, Track complete: {result['completed']}, "
+                    f"Finish: {_format_seconds(result['finish_time'])}"
                 )
             finally:
                 env.close()
@@ -260,6 +264,7 @@ def evaluate_agent(
     completed = [r["completed"] for r in results]
     collisions = [r["collision_count"] for r in results]
     offroad = [r["offroad_time"] for r in results]
+    finish_times = [r["finish_time"] for r in results if r["finish_time"] is not None]
 
     return {
         "num_seeds": len(seeds),
@@ -279,6 +284,9 @@ def evaluate_agent(
         "mean_offroad_time": float(np.mean(offroad)),
         "mean_lap_time": float(np.mean(lap_times)) if lap_times else None,
         "best_lap_time": float(np.min(lap_times)) if lap_times else None,
+        # Over finished episodes only; compare agents on the same seeds.
+        "mean_finish_time": float(np.mean(finish_times)) if finish_times else None,
+        "best_finish_time": float(np.min(finish_times)) if finish_times else None,
         "results": results,
     }
 
@@ -402,6 +410,8 @@ def main(argv=None):
     print(f"Mean off-road time: {summary['mean_offroad_time']:.2f}s")
     print(f"Mean lap time: {_format_seconds(summary['mean_lap_time'])}")
     print(f"Best lap time: {_format_seconds(summary['best_lap_time'])}")
+    print(f"Mean finish time: {_format_seconds(summary['mean_finish_time'])}")
+    print(f"Best finish time: {_format_seconds(summary['best_finish_time'])}")
 
     output_dir = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -411,7 +421,7 @@ def main(argv=None):
     with (output_dir / "evaluation.csv").open("w", newline="", encoding="utf-8") as stream:
         fields = [
             "seed", "reward", "steps", "laps_completed", "target_laps",
-            "best_lap_time", "completed", "terminated", "truncated",
+            "best_lap_time", "finish_time", "completed", "terminated", "truncated",
             "step_limit_reached", "end_reason", "collision_count", "offroad_time",
             "track_valid",
         ]

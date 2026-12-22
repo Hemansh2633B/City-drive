@@ -257,9 +257,14 @@ class PhysicsWorld:
         Deterministic RNG reserved for future stochastic physics effects.
         The integrator itself is fully deterministic and does not draw from
         it.
+    body_contacts:
+        When ``False``, moving bodies pass through each other, so none can
+        affect another.  Static bodies still collide with them.
     """
 
-    def __init__(self, config, rng: DeterministicRNG) -> None:
+    def __init__(
+        self, config, rng: DeterministicRNG, *, body_contacts: bool = True
+    ) -> None:
         if not hasattr(config, "game") or not hasattr(config.game, "physics_substeps"):
             raise ValueError("config must provide game.physics_substeps")
         substeps = int(config.game.physics_substeps)
@@ -267,6 +272,7 @@ class PhysicsWorld:
             raise ValueError(f"physics_substeps must be >= 1, got {substeps}")
         self.config = config
         self.rng = rng
+        self.body_contacts = bool(body_contacts)
         self.bodies: list[RigidBody] = []
         self.static_bodies: list[RigidBody] = []
         self._next_body_id = 1
@@ -485,8 +491,11 @@ class PhysicsWorld:
             for body in self.bodies:
                 body.integrate(sub_dt)
 
-            # No contacts are possible with fewer than two bodies.
-            if len(self.bodies) + len(self.static_bodies) < 2:
+            # Nothing can touch: fewer than two bodies, or only moving bodies
+            # that pass through each other.
+            if len(self.bodies) + len(self.static_bodies) < 2 or not (
+                self.body_contacts or self.static_bodies
+            ):
                 continue
 
             self._build_spatial_hash()
@@ -497,6 +506,8 @@ class PhysicsWorld:
                 body_a = self.get_body(a_id)
                 body_b = self.get_body(b_id)
                 if body_a is None or body_b is None:
+                    continue
+                if not (self.body_contacts or body_a.is_static or body_b.is_static):
                     continue
                 info = self._check_collision(body_a, body_b)
                 if info is not None:

@@ -20,6 +20,7 @@ def game_config():
 
 
 def _race(game_config, num_ai=3, seed=3, **overrides):
+    overrides.setdefault("time_trial", False)  # these tests are about traffic
     config = RaceModeConfig(mode=RaceMode.ONE_V_ONE, seed=seed, num_laps=1, **overrides)
     mode = AIVsAIMode(config, game_config, num_ai=num_ai)
     mode.initialize(seed)

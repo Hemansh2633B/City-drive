@@ -128,6 +128,7 @@ def test_evaluate_heuristic_run_writes_results(tmp_path):
     assert summary["num_episodes"] == 1
     assert 0.0 <= summary["completion_rate"] <= 1.0
     assert "win_rate" not in summary
+    assert summary["best_finish_time"] is None
     assert (tmp_path / "eval-out" / "evaluation.csv").is_file()
 
 

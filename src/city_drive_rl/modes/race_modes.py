@@ -11,6 +11,10 @@ All modes share :class:`BaseRaceMode`, which owns the simulation loop:
 countdown, input handling, physics stepping, race management and render
 callbacks.  Modes work headless (no pygame required) as long as rendering
 is never requested.
+
+Races are time trials by default (:attr:`RaceModeConfig.time_trial`): all
+cars share the track but never touch or react to each other, and each is
+timed from the start to the finish.
 """
 
 from __future__ import annotations
@@ -85,11 +89,17 @@ class RaceModeConfig:
         Opponent AI profile value (see
         :class:`~city_drive_rl.ai.npc_ai.AIProfile`).
     catchup_enabled, catchup_strength:
-        Rubber-banding for trailing cars.
+        Rubber-banding for trailing cars (ignored in a time trial).
     ghost_car:
         Record ghost telemetry for the player.
     player_vehicle_preset, player_is_human:
         Player vehicle and control source.
+    time_trial:
+        ``True`` (default): every car drives the same track on its own.
+        Cars pass through each other, start from the same spot, get no
+        per-car performance spread, ignore one another and are ranked by
+        their time to the finish.  ``False``: wheel-to-wheel racing with
+        contact, a staggered grid and opponents of slightly different pace.
     """
 
     mode: RaceMode
@@ -105,6 +115,7 @@ class RaceModeConfig:
     ghost_car: bool = False
     player_vehicle_preset: str = "balanced"
     player_is_human: bool = True
+    time_trial: bool = True
 
 
 class BaseRaceMode:
@@ -164,7 +175,11 @@ class BaseRaceMode:
             race_seed = int(race_seed)
 
         self.sim_context = SimulationContext(self.game_config, race_seed)
-        self.physics_world = PhysicsWorld(self.game_config, self.sim_context.get_rng("physics"))
+        self.physics_world = PhysicsWorld(
+            self.game_config,
+            self.sim_context.get_rng("physics"),
+            body_contacts=not self.config.time_trial,
+        )
         self.vehicles, self.vehicle_bodies, self.npc_ais = [], [], []
         self._contacts = set()
 
@@ -194,7 +209,7 @@ class BaseRaceMode:
             theme=self.config.theme,
             vehicle_preset=self.config.vehicle_preset,
             ai_profile=self.config.ai_profile,
-            catchup_enabled=self.config.catchup_enabled,
+            catchup_enabled=self.config.catchup_enabled and not self.config.time_trial,
             catchup_strength=self.config.catchup_strength,
             ghost_car=self.config.ghost_car,
         )
@@ -218,6 +233,16 @@ class BaseRaceMode:
     def _create_vehicles(self) -> None:
         """Create the vehicles for this mode.  Override in subclasses."""
         raise NotImplementedError
+
+    def _spawn(self, vehicle: Vehicle, slot: int) -> None:
+        """Put ``vehicle`` on grid ``slot``; a time trial starts every car alike."""
+        assert self.track is not None
+        position, angle = self.track.get_spawn_position(0 if self.config.time_trial else slot)
+        vehicle.reset(position, angle)
+
+    def _pace(self, offset: float) -> float:
+        """Opponent performance multiplier; identical cars in a time trial."""
+        return 1.0 if self.config.time_trial else 1.0 + offset
 
     def step(
         self, dt: float, player_input: dict[str, Any] | None = None
@@ -255,8 +280,10 @@ class BaseRaceMode:
                     float(player_input.get("steering", 0.0)),
                     bool(player_input.get("boost", False)),
                 )
+            # In a time trial each car drives as if it were alone.
+            traffic = [] if self.config.time_trial else self.vehicles
             for npc_ai in self.npc_ais:
-                decision = npc_ai.update(dt, self.vehicles)
+                decision = npc_ai.update(dt, traffic)
                 npc_ai.vehicle.set_input(
                     decision.throttle,
                     decision.brake,
@@ -420,8 +447,7 @@ class OneVOneMode(BaseRaceMode):
         self.physics_world.add_body(player_body)
         player_vehicle = Vehicle(player_config, player_body, player_rng)
         player_vehicle.state.name = "Player"
-        spawn_pos, spawn_angle = self.track.get_spawn_position(0)
-        player_vehicle.reset(spawn_pos, spawn_angle)
+        self._spawn(player_vehicle, 0)
         self.vehicles.append(player_vehicle)
         self.vehicle_bodies.append(player_body)
 
@@ -431,8 +457,7 @@ class OneVOneMode(BaseRaceMode):
         self.physics_world.add_body(opp_body)
         opp_vehicle = Vehicle(opp_config, opp_body, opp_rng)
         opp_vehicle.state.name = "Opponent"
-        spawn_pos, spawn_angle = self.track.get_spawn_position(1)
-        opp_vehicle.reset(spawn_pos, spawn_angle)
+        self._spawn(opp_vehicle, 1)
         self.vehicles.append(opp_vehicle)
         self.vehicle_bodies.append(opp_body)
 
@@ -462,8 +487,7 @@ class OneVFourMode(BaseRaceMode):
         self.physics_world.add_body(player_body)
         player_vehicle = Vehicle(player_config, player_body, player_rng)
         player_vehicle.state.name = "Player"
-        spawn_pos, spawn_angle = self.track.get_spawn_position(0)
-        player_vehicle.reset(spawn_pos, spawn_angle)
+        self._spawn(player_vehicle, 0)
         self.vehicles.append(player_vehicle)
         self.vehicle_bodies.append(player_body)
 
@@ -476,15 +500,14 @@ class OneVFourMode(BaseRaceMode):
         for i in range(4):
             opp_rng = self.sim_context.get_rng(f"opponent_{i}")
             opp_config = get_vehicle_preset(self.config.vehicle_preset)
-            variation = 1.0 + (i - 1.5) * 0.05  # -7.5% .. +7.5%
+            variation = self._pace((i - 1.5) * 0.05)  # -7.5% .. +7.5%
             opp_config.top_speed *= variation
             opp_config.acceleration *= variation
             opp_body = create_vehicle_body(opp_config)
             self.physics_world.add_body(opp_body)
             opp_vehicle = Vehicle(opp_config, opp_body, opp_rng)
             opp_vehicle.state.name = f"Opponent {i + 1}"
-            spawn_pos, spawn_angle = self.track.get_spawn_position(i + 1)
-            opp_vehicle.reset(spawn_pos, spawn_angle)
+            self._spawn(opp_vehicle, i + 1)
             self.vehicles.append(opp_vehicle)
             self.vehicle_bodies.append(opp_body)
 
@@ -518,15 +541,14 @@ class AIVsAIMode(BaseRaceMode):
         for i in range(self.num_ai):
             veh_rng = self.sim_context.get_rng(f"ai_{i}")
             veh_config = get_vehicle_preset(self.config.vehicle_preset)
-            variation = 1.0 + (i - (self.num_ai - 1) / 2) * 0.03
+            variation = self._pace((i - (self.num_ai - 1) / 2) * 0.03)
             veh_config.top_speed *= variation
             veh_config.acceleration *= variation
             veh_body = create_vehicle_body(veh_config)
             self.physics_world.add_body(veh_body)
             vehicle = Vehicle(veh_config, veh_body, veh_rng)
             vehicle.state.name = f"AI {i + 1}"
-            spawn_pos, spawn_angle = self.track.get_spawn_position(i)
-            vehicle.reset(spawn_pos, spawn_angle)
+            self._spawn(vehicle, i)
             self.vehicles.append(vehicle)
             self.vehicle_bodies.append(veh_body)
 

@@ -12,7 +12,8 @@ reproducible driving and reinforcement-learning work.
   reproducible string or integer seeds.
 - **Configurable vehicle physics** — grip per surface, drift, downforce,
   boost — and five built-in vehicle presets.
-- **Race modes and scripted NPC AI** (Python API) for benchmarks and games.
+- **Race modes and scripted NPC AI** (Python API): time trials on a shared
+  track without contact, or wheel-to-wheel racing.
 - **Telemetry and replay** in plain JSON/CSV with an explicit format
   version.
 - **Training and evaluation CLIs** built on Stable-Baselines3 (optional).

@@ -23,7 +23,8 @@ same machine:
    same seed sequence in two identically constructed environments.
 6. **Race modes** with the same seed produce identical participant
    trajectories for the same number of steps (covered by regression
-   tests).
+   tests).  In a time trial a car's trajectory and finishing time do not
+   depend on how many other cars take part.
 7. **Random baselines** (`--agent random` in `city-drive-train` and
    `city-drive-eval`) sample their actions from the run's seed.
 

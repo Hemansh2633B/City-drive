@@ -50,8 +50,8 @@ Flags: `--agent {random,heuristic,<model.zip path>}`, `--seeds ...`,
 
 Writes `evaluation.json` (summary + per-episode results) and
 `evaluation.csv` to `--output`.  The summary reports track completion,
-lap counts, collisions and lap times; each episode also records why it
-ended.  There are deliberately **no** win rates or
+lap counts, collisions, lap times and the time to the finish of completed
+runs; each episode also records its `finish_time` and why it ended.  There are deliberately **no** win rates or
 race positions, which a single-agent evaluation cannot measure.  A
 requested model that fails to load raises an error; it never silently
 falls back to a random policy.

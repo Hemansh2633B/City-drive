@@ -17,9 +17,11 @@ a golden test recorded from the 0.1.0 release enforces this.
 - **Using `Vehicle` directly:** it now defaults to the v2 physics; pass
   `dynamics="legacy"` for the old model.  Build its body with
   `create_vehicle_body(config, dynamics)`.
+- **Race modes** are now time trials.  `RaceModeConfig(time_trial=False)`
+  gives wheel-to-wheel racing.
 - **Race modes, NPC drivers and collisions** have no legacy mode.
 - **Starting grid:** slot 0 (the training car) is unchanged; slots 1-4
-  moved (see below).
+  (used in wheel-to-wheel racing) moved (see below).
 - **RNG snapshots** saved by 0.1.0 still load.
 
 ### Added
@@ -34,6 +36,9 @@ a golden test recorded from the 0.1.0 release enforces this.
   `rear_grip_bias`, `traction_control`, `stability_assist`.
 - `Vehicle.set_input(..., reverse=True)` (v2) and
   `create_vehicle_body()`.
+- `RaceModeConfig.time_trial` and `PhysicsWorld(body_contacts=...)`.
+- Evaluation reports each completed run's `finish_time` and the mean and
+  best finish times.
 - `city_drive_rl.track.geometry.TrackGeometry`: arc-length projection,
   curvature, speed limits and road-edge ray distances.
 - `--dynamics {v2,legacy}` on `city-drive-train`, `-eval` and `-view`.
@@ -50,14 +55,18 @@ a golden test recorded from the 0.1.0 release enforces this.
 - **Rewards (v2):** progress is distance gained along the track, paid
   only on the road; the speed bonus is per second; "wrong way" means
   moving against the track.
+- **Race modes** run as time trials by default: every car drives the same
+  track from the same spot with no contact, no per-car performance spread
+  and no catch-up, drivers ignore each other, and cars are ranked by time
+  to the finish.
 - **Presets (v2):** speedster has half traction control, gripper sends
   40 % of engine force to the front, drift_king has no traction control,
   and rookie is front-wheel drive.
-- **Starting grid:** slots 1-4 follow the centerline 6 m apart, so cars
-  no longer start overlapping.
+- **Starting grid** (wheel-to-wheel): slots 1-4 follow the centerline
+  6 m apart, so cars no longer start overlapping.
 - **NPC drivers** were rewritten: racing-line pursuit, speed planning,
-  counter-steering, overtaking, defending, following and reversing out
-  when stuck.
+  counter-steering, reversing out when stuck and, wheel-to-wheel,
+  overtaking, defending and following.
 
 ### Fixed
 

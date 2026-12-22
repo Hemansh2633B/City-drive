@@ -222,8 +222,8 @@ class Renderer:
             if self.show_checkpoints:
                 self._render_checkpoints()
 
-        # Render vehicles
-        for vehicle in self.vehicles:
+        # Render vehicles, the player (car 0) last so ghosts never hide it
+        for vehicle in reversed(self.vehicles):
             self._render_vehicle(vehicle)
 
         # Render hitboxes
