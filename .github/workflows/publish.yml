@@ -34,6 +34,24 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check the version is not already on PyPI
+        run: |
+          python - <<'PY'
+          import sys, tomllib, urllib.error, urllib.request
+
+          with open("pyproject.toml", "rb") as stream:
+              project = tomllib.load(stream)["project"]
+          name, version = project["name"], project["version"]
+          try:
+              urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=30)
+          except urllib.error.HTTPError as error:
+              if error.code != 404:
+                  raise
+          else:
+              print(f"::error::{name} {version} is already on PyPI. Bump the version in pyproject.toml.")
+              sys.exit(1)
+          PY
+
       - name: Build wheel and sdist
         run: |
           python -m pip install --upgrade pip build twine

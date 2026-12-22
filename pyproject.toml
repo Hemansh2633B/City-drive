@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "city-drive-rl"
-version = "0.1.0"
+version = "0.2.0"
 description = "Seeded 2D racing simulator and Gymnasium environment for reproducible driving-RL research"
 readme = "README.md"
 license = "MIT"

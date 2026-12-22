@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 Changes since 0.1.0.  The default simulation behaves differently, so a
 given seed no longer produces 0.1.0's trajectories, observations or
@@ -104,3 +104,5 @@ In both modes:
 - Source distributions include the test data and `scripts/`.
 - Workflows request read-only repository access; CI also lints
   `scripts/`.
+- The publish workflows stop early, with a clear message, when the
+  version is already on the index.
