@@ -13,6 +13,7 @@ from the same host only.  See ``docs/performance.md``.
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import platform
 import resource
@@ -164,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
         return round(max(values) if higher_is_better else min(values), 3)
 
     report = {
-        "version": getattr(city_drive_rl, "__version__", "0.1.0"),
+        "version": importlib.metadata.version("city-drive-rl"),
         "python": sys.version.split()[0],
         "numpy": np.__version__,
         "platform": platform.platform(),
