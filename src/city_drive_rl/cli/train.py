@@ -61,6 +61,9 @@ def parse_args(argv=None):
                         help="Pin road width to 8-16 metres (otherwise curriculum controls it)")
     parser.add_argument("--no-curriculum", action="store_true",
                         help="Keep track difficulty constant")
+    parser.add_argument("--dynamics", choices=["v2", "legacy"], default="v2",
+                        help="Physics, reward and observations: v2, or legacy to "
+                             "reproduce city-drive-rl 0.1.0")
     parser.add_argument("--render", action="store_true",
                         help="Show the live top-down training window")
     parser.add_argument("--render-every", type=int, default=4,
@@ -88,7 +91,7 @@ METRIC_FIELDS = [
 
 
 def create_training_config(args) -> TrainingConfig:
-    config = TrainingConfig()
+    config = TrainingConfig.legacy() if args.dynamics == "legacy" else TrainingConfig()
     config.observation_mode = ObservationMode(args.obs_mode)
     config.action_mode = ActionMode(args.action_mode)
     config.max_episode_steps = max(1, int(args.max_steps))
@@ -103,6 +106,21 @@ def create_training_config(args) -> TrainingConfig:
     )
     config.curriculum["enabled"] = not args.no_curriculum
     return config
+
+
+def recorded_dynamics(checkpoint: str) -> str | None:
+    """``--dynamics`` of the run that saved ``checkpoint``, if it can be found."""
+    path = Path(checkpoint)
+    for directory in (path.parent, path.parent.parent):
+        run_config = directory / "run_config.json"
+        if run_config.is_file():
+            try:
+                data = json.loads(run_config.read_text(encoding="utf-8"))
+                # 0.1.0 did not record it, and only had the legacy behaviour.
+                return data.get("dynamics", "legacy")
+            except (OSError, ValueError, AttributeError):
+                return None
+    return None
 
 
 def write_csv_row(path: Path, record: dict) -> None:
@@ -121,6 +139,7 @@ def run_random_baseline(args, training_config, game_config, output_dir, seed):
         game_config=game_config,
         render_mode="human" if args.render else None
     )
+    env.action_space.seed(seed)
     obs, info = env.reset(seed=seed)
     if args.render:
         env.render()
@@ -282,6 +301,13 @@ def run_ppo(args, training_config, game_config, output_dir, seed):
             raise SystemExit("Install TensorBoard with: pip install tensorboard") from exc
 
     if args.resume:
+        previous = recorded_dynamics(args.resume)
+        if previous is not None and previous != args.dynamics:
+            print(
+                f"Warning: {args.resume} was trained with --dynamics {previous}, "
+                f"but this run uses --dynamics {args.dynamics}. Pass "
+                f"--dynamics {previous} to continue under the same rules."
+            )
         model = PPO.load(args.resume, env=env, device=args.device)
         model.set_random_seed(seed)
         model.tensorboard_log = tensorboard_path
@@ -306,6 +332,7 @@ def run_ppo(args, training_config, game_config, output_dir, seed):
         "agent": "PPO",
         "observation_mode": args.obs_mode,
         "action_mode": args.action_mode,
+        "dynamics": args.dynamics,
         "theme": args.theme,
         "complexity": training_config.track_complexity,
         "road_width": training_config.road_width,
@@ -318,6 +345,7 @@ def run_ppo(args, training_config, game_config, output_dir, seed):
     print("City Drive | AI training")
     print(f"Seed: {args.seed} (normalized: {seed})")
     print(f"Agent: PPO | Observation: {args.obs_mode} | Action: {args.action_mode}")
+    print(f"Dynamics: {args.dynamics}")
     complexity_label = (
         f"{training_config.track_complexity:.2f}"
         if training_config.track_complexity is not None else "curriculum/default"

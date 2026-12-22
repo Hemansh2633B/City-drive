@@ -23,7 +23,10 @@ same machine:
    same seed sequence in two identically constructed environments.
 6. **Race modes** with the same seed produce identical participant
    trajectories for the same number of steps (covered by regression
-   tests).
+   tests).  In a time trial a car's trajectory and finishing time do not
+   depend on how many other cars take part.
+7. **Random baselines** (`--agent random` in `city-drive-train` and
+   `city-drive-eval`) sample their actions from the run's seed.
 
 ## What is *not* guaranteed
 
@@ -32,7 +35,12 @@ same machine:
   or BLAS builds.  Bit-for-bit reproducibility is only claimed within a
   fixed environment.
 - **Across different configurations**: changing `fixed_dt`,
-  `physics_substeps`, vehicle preset or theme changes the trajectory.
+  `physics_substeps`, vehicle preset, theme, or the `dynamics`,
+  `observation_version` or `reward_version` settings changes the
+  results.
+- **Across releases**: a release may change behaviour.
+  `TrainingConfig.legacy()` reproduces 0.1.0 (a test replays
+  trajectories recorded with that release).
 - **Wall-clock timing**: the interactive shell renders as fast as the
   display allows, but simulation steps remain fixed-timestep.
 

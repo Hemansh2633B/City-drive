@@ -366,7 +366,8 @@ class RaceManager:
                 else:
                     p.sort_key = (-p.current_lap, -p.checkpoints_crossed, 0)
             elif p.state == CarState.FINISHED:
-                p.sort_key = (-p.total_laps - 1, 0, 0)  # Finished first
+                # Finished cars come first, in finishing order.
+                p.sort_key = (-p.total_laps - 1, 0, p.race_time)
             else:  # DNF
                 p.sort_key = (100, 0, 0)  # Last
 

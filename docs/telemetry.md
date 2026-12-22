@@ -76,7 +76,7 @@ See [Security](security.md) for the trust model.
 
 ## The interactive shell
 
-`city-drive game` records telemetry for races and training sessions
+`city-drive game` records telemetry for its driving sessions
 using the `telemetry` section of the configuration (`export_format`,
 `include_*` flags, `replay_dir`).  Playback from the shell uses the same
 `ReplayPlayer`.

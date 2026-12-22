@@ -82,6 +82,21 @@ class TestDeterministicRNG:
 
         assert vals_middle == vals_after
 
+    def test_restore_keeps_a_half_used_32_bit_draw(self):
+        rng = DeterministicRNG(5)
+        rng.integers(0, 10)  # consumes half of a 64-bit output
+        state = rng.get_state()
+        expected = [int(rng.integers(0, 1000)) for _ in range(8)]
+
+        restored = DeterministicRNG(0)
+        restored.set_state(state)
+
+        assert [int(restored.integers(0, 1000)) for _ in range(8)] == expected
+
+        # Snapshots written by 0.1.0 have no buffer fields but still load.
+        del state["has_uint32"], state["uinteger"]
+        restored.set_state(state)
+
     def test_sequence_independence(self):
         """Different sequences should be independent."""
         streams = SeededRandomStreams(12345)

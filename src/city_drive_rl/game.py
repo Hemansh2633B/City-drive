@@ -10,8 +10,9 @@ Run it with ``python -m city_drive_rl.game`` (requires the ``render``
 extra).  Headless operation (``Game(headless=True)``) steps the simulation
 without creating a window, which is useful for smoke tests.
 
-Keyboard controls during a race: arrows/WASD drive, Shift/Space boost,
-Esc pauses, F1/F2/F4/F5 toggle debug overlays, ``+``/``-`` zoom.
+Keyboard controls while driving: arrows/WASD drive, Shift/Space boost (only
+for vehicles with ``has_boost``), Esc pauses, F1/F2/F4/F5 toggle debug
+overlays, ``+``/``-`` zoom.
 """
 
 from __future__ import annotations

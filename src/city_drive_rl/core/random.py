@@ -118,20 +118,24 @@ class DeterministicRNG:
         Return a JSON-serializable snapshot of the generator state.
 
         The snapshot contains the PCG64 ``state`` and ``inc`` values (as
-        strings to survive JSON round-trips), plus the seed and sequence.
+        strings to survive JSON round-trips), the half-used 32-bit draw
+        (``has_uint32``/``uinteger``), and the seed and sequence.
         """
         state = self._state.state
         inner_state = state["state"]
         return {
             "state": str(inner_state["state"]),
             "inc": str(inner_state["inc"]),
+            "has_uint32": int(state["has_uint32"]),
+            "uinteger": int(state["uinteger"]),
             "seed": self._initial_seed,
             "sequence": self._sequence,
         }
 
     def set_state(self, state_dict: dict[str, Any]) -> None:
         """
-        Restore a snapshot produced by :meth:`get_state`.
+        Restore a snapshot produced by :meth:`get_state` (snapshots from
+        0.1.0, which lack the 32-bit buffer, are accepted).
 
         Raises
         ------
@@ -146,6 +150,8 @@ class DeterministicRNG:
                 "state": int(state_dict["state"]),
                 "inc": int(state_dict["inc"]),
             }
+            has_uint32 = int(state_dict.get("has_uint32", 0))
+            uinteger = int(state_dict.get("uinteger", 0))
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(
                 "Invalid RNG state snapshot: expected keys 'state', 'inc', "
@@ -154,8 +160,8 @@ class DeterministicRNG:
         new_state = {
             "bit_generator": "PCG64",
             "state": inner_state,
-            "has_uint32": 0,
-            "uinteger": 0,
+            "has_uint32": has_uint32,
+            "uinteger": uinteger,
         }
         self._state = np.random.PCG64()
         self._state.state = new_state

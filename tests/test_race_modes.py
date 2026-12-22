@@ -99,7 +99,7 @@ def test_race_participants_prime_previous_position_at_start(game_config):
 
 
 def test_catchup_adjusts_absolute_base_and_does_not_compound(game_config):
-    config = _config(catchup_enabled=True, catchup_strength=0.2)
+    config = _config(catchup_enabled=True, catchup_strength=0.2, time_trial=False)
     mode = OneVOneMode(config, game_config)
     mode.initialize(99)
     _run_until_racing(mode)

@@ -43,7 +43,7 @@ import hashlib
 import math
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, ClassVar
 
 import gymnasium as gym
 import numpy as np
@@ -58,11 +58,13 @@ from city_drive_rl.core.math import (
     vec2_normalize,
     vec2_sub,
 )
-from city_drive_rl.core.physics import PhysicsMaterial, PhysicsWorld, RigidBody
+from city_drive_rl.core.physics import PhysicsWorld, RigidBody
 from city_drive_rl.track.generator import SUPPORTED_THEMES, TrackGenerator, TrackGeneratorConfig
+from city_drive_rl.track.geometry import TrackGeometry
 from city_drive_rl.track.track import Track
-from city_drive_rl.vehicles.presets import get_vehicle_preset
-from city_drive_rl.vehicles.vehicle import Vehicle
+from city_drive_rl.vehicles.dynamics import GRAVITY
+from city_drive_rl.vehicles.presets import get_vehicle_preset, list_vehicle_presets
+from city_drive_rl.vehicles.vehicle import DYNAMICS_MODELS, Vehicle, create_vehicle_body
 
 __all__ = [
     "ObservationMode",
@@ -70,12 +72,19 @@ __all__ = [
     "TrainingConfig",
     "RacingEnv",
     "make_racing_env",
+    "BEHAVIOUR_VERSIONS",
     "VECTOR_OBSERVATION_SIZE",
     "vector_observation_layout",
 ]
 
 #: Number of features produced by the ``vector`` observation mode.
 VECTOR_OBSERVATION_SIZE = 80
+
+#: Values of ``TrainingConfig.reward_version`` and ``observation_version``.
+BEHAVIOUR_VERSIONS: tuple[str, ...] = ("v2", "legacy")
+
+#: Speed (m/s) against the track direction that counts as wrong-way driving.
+WRONG_WAY_SPEED = 2.0
 
 
 class ObservationMode(Enum):
@@ -160,10 +169,16 @@ def vector_observation_layout() -> list[tuple[str, int]]:
     ``next_checkpoint`` (3)
         distance/200, cosine of the direction to the gate, lateral cosine.
     ``racing_line`` (4)
-        distance/50 to the reference point, alignment cosine,
-        ``target_speed/100``, ``curvature x 50``.
+        With ``observation_version="v2"``, the reference point lies ``8 m +
+        0.6 s x speed`` ahead of the car: distance/50, lateral cosine to it
+        (positive: to the right), ``speed_limit/100`` (the fastest speed from
+        which every corner ahead can still be taken) and signed
+        ``curvature x 50`` there (positive: turning right).  With
+        ``"legacy"``: distance/50, alignment cosine, ``target_speed/100`` and
+        unsigned ``curvature x 50`` at a checkpoint-quantised point.
     ``progress`` (3)
-        lap fraction, checkpoint fraction, step fraction.
+        lap fraction, checkpoint fraction (of the current lap; cumulative in
+        ``"legacy"``), step fraction.
     ``opponents`` (9)
         reserved for multi-agent extensions; always zero here.
     ``padding`` (47)
@@ -212,6 +227,21 @@ class TrainingConfig:
         Optional curriculum learning.  ``enabled`` toggles it; ``stages``
         is a list of dicts with ``name``, ``complexity``,
         ``road_width_multiplier`` and ``speed_multiplier``.
+    dynamics:
+        Vehicle physics model: ``"v2"`` (default) or ``"legacy"`` (0.1.0).
+        See :mod:`city_drive_rl.vehicles.vehicle`.
+    reward_version:
+        ``"v2"`` (default): progress is distance gained along the track and
+        only pays on the road, the speed bonus is per second, and wrong-way
+        means moving against the track.  ``"legacy"`` reproduces 0.1.0.
+    observation_version:
+        ``"v2"`` (default): the features described in
+        :func:`vector_observation_layout`, and sensor rays measure the
+        distance to the road edges.  ``"legacy"`` reproduces 0.1.0, whose
+        rays always read 1.0 (the track has no walls).
+    vehicle_preset:
+        Name of the car to drive (see
+        :func:`~city_drive_rl.vehicles.presets.list_vehicle_presets`).
 
     Raises
     ------
@@ -219,6 +249,13 @@ class TrainingConfig:
         From :meth:`validate` when any field is out of range or contains
         unknown keys.
     """
+
+    #: Field values that reproduce 0.1.0 behaviour (see :meth:`legacy`).
+    LEGACY_SETTINGS: ClassVar[dict[str, Any]] = {
+        "dynamics": "legacy",
+        "reward_version": "legacy",
+        "observation_version": "legacy",
+    }
 
     observation_mode: ObservationMode = ObservationMode.VECTOR
     sensor_config: dict[str, Any] = field(
@@ -251,6 +288,21 @@ class TrainingConfig:
             ],
         }
     )
+    dynamics: str = "v2"
+    vehicle_preset: str = "balanced"
+    reward_version: str = "v2"
+    observation_version: str = "v2"
+
+    @classmethod
+    def legacy(cls, **overrides: Any) -> TrainingConfig:
+        """
+        Return a configuration that reproduces city-drive-rl 0.1.0.
+
+        Every behaviour change made after 0.1.0 is switched back to the old
+        behaviour, so seeded runs, and models trained on 0.1.0, behave as
+        before.  ``overrides`` set any other field.
+        """
+        return cls(**{**cls.LEGACY_SETTINGS, **overrides})
 
     def __post_init__(self) -> None:
         # Coerce string modes for convenience (e.g. gym.make kwargs).
@@ -278,6 +330,21 @@ class TrainingConfig:
             )
         if not isinstance(self.action_mode, ActionMode):
             raise ValueError(f"action_mode must be an ActionMode, got {self.action_mode!r}")
+        if self.dynamics not in DYNAMICS_MODELS:
+            raise ValueError(
+                f"Unknown dynamics {self.dynamics!r}. Supported: {list(DYNAMICS_MODELS)}"
+            )
+        for name in ("reward_version", "observation_version"):
+            value = getattr(self, name)
+            if value not in BEHAVIOUR_VERSIONS:
+                raise ValueError(
+                    f"Unknown {name} {value!r}. Supported: {list(BEHAVIOUR_VERSIONS)}"
+                )
+        if self.vehicle_preset not in list_vehicle_presets():
+            raise ValueError(
+                f"Unknown vehicle_preset {self.vehicle_preset!r}. "
+                f"Available: {list_vehicle_presets()}"
+            )
 
         if not isinstance(self.max_episode_steps, int) or self.max_episode_steps < 1:
             raise ValueError(
@@ -524,6 +591,9 @@ class RacingEnv(gym.Env):
         self.track_generator: TrackGenerator | None = None
         self.vehicle: Vehicle | None = None
         self.vehicle_body: RigidBody | None = None
+        self._geometry: TrackGeometry | None = None
+        self._track_s = 0.0
+        self._progress_delta = 0.0
 
         # Episode state
         self.current_step = 0
@@ -773,23 +843,25 @@ class RacingEnv(gym.Env):
         )
 
         # Player vehicle (single-agent environment: no opponents).
-        vehicle_config = get_vehicle_preset("balanced")
+        vehicle_config = get_vehicle_preset(self.train_config.vehicle_preset)
         vehicle_config.top_speed *= speed_mult
         vehicle_config.acceleration *= speed_mult
 
-        self.vehicle_body = RigidBody(
-            mass=vehicle_config.mass,
-            width=vehicle_config.width,
-            height=vehicle_config.length,
-            material=PhysicsMaterial(friction=1.0, restitution=0.1),
-        )
+        dynamics = self.train_config.dynamics
+        self.vehicle_body = create_vehicle_body(vehicle_config, dynamics)
         self.physics_world.add_body(self.vehicle_body)
         self.vehicle = Vehicle(
-            vehicle_config, self.vehicle_body, self.sim_context.get_rng("vehicle")
+            vehicle_config,
+            self.vehicle_body,
+            self.sim_context.get_rng("vehicle"),
+            dynamics=dynamics,
         )
 
         spawn_pos, spawn_angle = self.track.get_spawn_position(0)
         self.vehicle.reset(spawn_pos, spawn_angle)
+        self._geometry = TrackGeometry(self.track)
+        self._track_s, _ = self._geometry.project(self.vehicle.state.position)
+        self._progress_delta = 0.0
         surface, on_road = self._get_surface_at_position(self.vehicle.state.position)
         # Sync surface/slip data at the spawn pose before the first step.
         self.vehicle.step(self.sim_context.dt, surface, on_road)
@@ -854,16 +926,17 @@ class RacingEnv(gym.Env):
         steering, throttle, brake = self._parse_action(action)
 
         # 1. Record inputs and accumulate forces from the current state.
+        dt = self.sim_context.dt
         self.vehicle.set_input(throttle, brake, steering, boost=False)
-        self.vehicle.apply_forces()
+        self.vehicle.apply_forces(dt)
 
         # 2. Integrate physics and resolve contacts.
-        dt = self.sim_context.dt
         collisions = self.physics_world.step(dt)
 
         # 3. Sync the vehicle state at its new position.
         surface, on_road = self._get_surface_at_position(self.vehicle.state.position)
         self.vehicle.step(dt, surface, on_road)
+        self._update_track_progress(dt)
 
         # 4. Count contacts that involve the player (may repeat per substep).
         self.step_collisions = 0
@@ -988,6 +1061,17 @@ class RacingEnv(gym.Env):
             return self.track.theme, True
         return str(self.track.theme_data.get("offroad_surface", f"{self.track.theme}_offroad")), False
 
+    def _update_track_progress(self, dt: float) -> None:
+        """Advance the car's arc-length position and record the metres gained."""
+        state = self.vehicle.state
+        reach = 2.0 * state.speed * dt + 0.5  # further is a projection jump
+        s, _ = self._geometry.project(
+            state.position, near=self._track_s, window=max(30.0, reach)
+        )
+        delta = float(self._geometry.difference(s, self._track_s))
+        self._progress_delta = max(-reach, min(reach, delta))
+        self._track_s = s
+
     def _get_observation(self) -> np.ndarray:
         """Build the observation vector matching the declared space."""
         mode = self.train_config.observation_mode
@@ -1061,28 +1145,21 @@ class RacingEnv(gym.Env):
         )
 
         # Racing line reference (4)
-        progress = (self.checkpoints_crossed % max(len(self.track.checkpoints), 1)) / max(
-            len(self.track.checkpoints), 1
-        )
-        rl_point = self.track.get_racing_line_point(progress)
-        to_rl = vec2_sub(rl_point.position, state.position)
-        dist_rl = vec2_length(to_rl)
-        obs.extend(
-            [
-                dist_rl / 50.0,
-                vec2_dot(
-                    vec2_normalize(to_rl) if dist_rl > 0 else vec2(0.0, 0.0), forward
-                ),
-                rl_point.target_speed / 100.0,
-                rl_point.curvature * 50.0,
-            ]
-        )
+        legacy = self.train_config.observation_version == "legacy"
+        num_checkpoints = max(len(self.track.checkpoints), 1)
+        if legacy:
+            obs.extend(self._legacy_racing_line_features(forward))
+        else:
+            obs.extend(self._racing_line_features(forward))
 
         # Progress (3)
+        crossed = self.checkpoints_crossed
+        if not legacy:
+            crossed %= num_checkpoints  # fraction of the current lap
         obs.extend(
             [
                 self.laps_completed / max(self.track.num_laps, 1),
-                self.checkpoints_crossed / max(len(self.track.checkpoints), 1),
+                crossed / num_checkpoints,
                 self.current_step / self.train_config.max_episode_steps,
             ]
         )
@@ -1096,6 +1173,43 @@ class RacingEnv(gym.Env):
         elif len(obs_array) > VECTOR_OBSERVATION_SIZE:
             obs_array = obs_array[:VECTOR_OBSERVATION_SIZE]
         return obs_array
+
+    def _legacy_racing_line_features(self, forward: Vec2) -> list[float]:
+        state = self.vehicle.state
+        progress = (self.checkpoints_crossed % max(len(self.track.checkpoints), 1)) / max(
+            len(self.track.checkpoints), 1
+        )
+        rl_point = self.track.get_racing_line_point(progress)
+        to_rl = vec2_sub(rl_point.position, state.position)
+        dist_rl = vec2_length(to_rl)
+        return [
+            dist_rl / 50.0,
+            vec2_dot(vec2_normalize(to_rl) if dist_rl > 0 else vec2(0.0, 0.0), forward),
+            rl_point.target_speed / 100.0,
+            rl_point.curvature * 50.0,
+        ]
+
+    def _racing_line_features(self, forward: Vec2) -> list[float]:
+        state = self.vehicle.state
+        config = self.vehicle.config
+        geometry = self._geometry
+        s_ahead = self._track_s + 8.0 + 0.6 * state.speed
+        to_point = vec2_sub(geometry.racing_point_at(s_ahead), state.position)
+        distance = vec2_length(to_point)
+        direction = vec2_normalize(to_point) if distance > 0 else vec2(0.0, 0.0)
+        grip = config.grip * config.surface_grip_modifiers.get(self.track.theme, 1.0)
+        speed_limit = geometry.speed_limit(
+            self._track_s,
+            lateral_accel=0.9 * config.tire_mu * config.peak_lateral_force * grip * GRAVITY,
+            decel=0.5 * config.brake_force,
+            top_speed=config.top_speed,
+        )
+        return [
+            distance / 50.0,
+            vec2_dot(direction, vec2(-forward[1], forward[0])),
+            speed_limit / 100.0,
+            geometry.curvature_at(s_ahead) * 50.0,
+        ]
 
     def _get_sensor_observation(self) -> np.ndarray:
         """
@@ -1118,14 +1232,22 @@ class RacingEnv(gym.Env):
             angles = list(angles)
 
         state = self.vehicle.state
-        readings: list[float] = []
-        for angle_offset in angles:
-            ray_angle = state.angle + float(angle_offset)
-            direction = vec2(np.cos(ray_angle), np.sin(ray_angle))
-            hit, dist, _, _ = self.physics_world.raycast(
-                state.position, direction, max_dist, ignore_body=self.vehicle_body.id
+        readings = [1.0] * len(angles)
+        # The car itself is usually the only body, so most rays have no target.
+        if len(self.physics_world.bodies) + len(self.physics_world.static_bodies) > 1:
+            for i, angle_offset in enumerate(angles):
+                ray_angle = state.angle + float(angle_offset)
+                direction = vec2(np.cos(ray_angle), np.sin(ray_angle))
+                hit, dist, _, _ = self.physics_world.raycast(
+                    state.position, direction, max_dist, ignore_body=self.vehicle_body.id
+                )
+                readings[i] = dist / max_dist if hit else 1.0
+
+        if self.train_config.observation_version != "legacy":
+            edges = self._geometry.ray_distances(
+                state.position, state.angle + np.asarray(angles, np.float64), max_dist
             )
-            readings.append(dist / max_dist if hit else 1.0)
+            readings = np.minimum(readings, edges / max_dist)
 
         vehicle_state = np.array(
             [
@@ -1146,9 +1268,10 @@ class RacingEnv(gym.Env):
 
         Components (all coefficients from ``config.rewards``):
 
-        * ``progress_per_meter`` × distance travelled while moving forward,
-          or ``backward_penalty`` × distance while not moving forward.
-        * ``speed_bonus_factor`` × forward speed when above 5 m/s.
+        * ``progress_per_meter`` × metres gained along the track (only while on
+          the road; metres lost always count).
+        * ``speed_bonus_factor`` × forward speed × dt when above 5 m/s, on
+          the road and gaining ground.
         * ``checkpoint_bonus`` per forward gate crossing; ``lap_bonus``
           when the start/finish gate closes a lap.
         * ``collision_penalty`` × contacts recorded this step (charged
@@ -1158,27 +1281,39 @@ class RacingEnv(gym.Env):
         * ``spin_penalty`` × dt while drifting.
         * ``idle_penalty`` × dt after more than 1 s below
           ``termination['min_speed_threshold']``.
-        * ``wrong_way_penalty`` × dt after more than 1 s heading away from
-          the next checkpoint.
+        * ``wrong_way_penalty`` × dt after more than 1 s moving against the
+          track direction.
+
+        With ``reward_version="legacy"`` progress is the distance travelled
+        while moving forward (``backward_penalty`` × distance otherwise), the
+        speed bonus is paid per step, and wrong-way means heading away from
+        the next checkpoint.
 
         The result is always finite.
         """
         r = self.train_config.rewards
+        legacy = self.train_config.reward_version == "legacy"
         reward = 0.0
         state = self.vehicle.state
         previous_position = self.last_position.copy()
-
-        # Progress
-        progress = vec2_length(vec2_sub(state.position, previous_position))
-        if state.forward_speed > 0:
-            reward += r["progress_per_meter"] * progress
-        else:
-            reward += r["backward_penalty"] * progress
         self.last_position = state.position.copy()
 
-        # Speed bonus
-        if state.forward_speed > 5.0:
-            reward += r["speed_bonus_factor"] * state.forward_speed
+        # Progress and speed bonus
+        if legacy:
+            progress = vec2_length(vec2_sub(state.position, previous_position))
+            if state.forward_speed > 0:
+                reward += r["progress_per_meter"] * progress
+            else:
+                reward += r["backward_penalty"] * progress
+            if state.forward_speed > 5.0:
+                reward += r["speed_bonus_factor"] * state.forward_speed
+        else:
+            gained = self._progress_delta
+            # Distance along the track only pays on the road; losses always count.
+            if state.on_road or gained < 0:
+                reward += r["progress_per_meter"] * gained
+            if state.on_road and gained > 0 and state.forward_speed > 5.0:
+                reward += r["speed_bonus_factor"] * state.forward_speed * self.sim_context.dt
 
         # Checkpoint crossing (forward-only; see Checkpoint.crossed_by)
         next_cp_idx = (self.last_checkpoint + 1) % len(self.track.checkpoints)
@@ -1224,13 +1359,18 @@ class RacingEnv(gym.Env):
         else:
             self.idle_time = 0.0
 
-        # Wrong way (heading away from the next gate)
+        # Wrong way
         checkpoints = self.track.checkpoints
         if checkpoints:
-            next_gate = checkpoints[(self.last_checkpoint + 1) % len(checkpoints)]
-            to_next = vec2_sub(next_gate.position, state.position)
-            forward = vec2(np.cos(state.angle), np.sin(state.angle))
-            if vec2_dot(to_next, forward) < -0.5:
+            if legacy:  # heading away from the next gate
+                next_gate = checkpoints[(self.last_checkpoint + 1) % len(checkpoints)]
+                to_next = vec2_sub(next_gate.position, state.position)
+                forward = vec2(np.cos(state.angle), np.sin(state.angle))
+                wrong_way = vec2_dot(to_next, forward) < -0.5
+            else:  # moving against the track direction
+                tangent = self._geometry.tangent_at(self._track_s)
+                wrong_way = vec2_dot(self.vehicle_body.velocity, tangent) < -WRONG_WAY_SPEED
+            if wrong_way:
                 self.wrong_way_time += self.sim_context.dt
                 if self.wrong_way_time > 1.0:
                     reward += r["wrong_way_penalty"] * self.sim_context.dt
@@ -1281,7 +1421,6 @@ class RacingEnv(gym.Env):
         if self.sim_context.time + self.sim_context.dt >= self.train_config.max_race_time:
             return False, True, "max_race_time"
         return False, False, None
-        return False, False
 
     def _get_info(self) -> dict[str, Any]:
         """Build the ``info`` dictionary for the current step."""
@@ -1319,6 +1458,7 @@ class RacingEnv(gym.Env):
             "truncated": bool(self._episode_truncated),
             "action_mode": self.train_config.action_mode.value,
             "observation_mode": self.train_config.observation_mode.value,
+            "dynamics": self.train_config.dynamics,
             **(
                 {"termination_reason": self._end_reason}
                 if self._episode_done and not self._episode_truncated
@@ -1408,40 +1548,53 @@ class RacingEnv(gym.Env):
         min_y, max_y = min(ys), max(ys)
         span_x = max(max_x - min_x, 1.0)
         span_y = max(max_y - min_y, 1.0)
-        padding = 70
-        scale = min((width - 2 * padding) / span_x, (height - 2 * padding) / span_y)
+        hud_height = 142
+        padding = 40
+        scale = min(
+            (width - 2 * padding) / span_x, (height - hud_height - 2 * padding) / span_y
+        )
         x_offset = (width - span_x * scale) * 0.5
-        y_offset = (height - span_y * scale) * 0.5
+        y_offset = hud_height + (height - hud_height - span_y * scale) * 0.5
 
         def screen_point(point: Vec2) -> tuple[int, int]:
+            # World y points down the screen, as in the game window, so
+            # positive steering turns right in both views.
             return (
                 int(x_offset + (float(point[0]) - min_x) * scale),
-                int(height - (y_offset + (float(point[1]) - min_y) * scale)),
+                int(y_offset + (float(point[1]) - min_y) * scale),
             )
 
+        # Fill the road between its boundaries so it is drawn at its true width.
+        left = [screen_point(p) for p in self.track.left_boundary]
+        right = [screen_point(p) for p in self.track.right_boundary]
+        for i in range(min(len(left), len(right)) - 1):
+            pygame.draw.polygon(
+                surface, (65, 76, 87), [left[i], left[i + 1], right[i + 1], right[i]]
+            )
+        for edge in (left, right):
+            if len(edge) >= 2:
+                pygame.draw.lines(surface, (9, 13, 18), False, edge, 3)
         path_points = [screen_point(p) for p in points]
-        road_px = max(8, min(48, int(self.track.road_width * scale)))
         if len(path_points) >= 2:
-            pygame.draw.lines(surface, (9, 13, 18), False, path_points, road_px + 8)
-            pygame.draw.lines(surface, (65, 76, 87), False, path_points, road_px)
-            pygame.draw.lines(surface, (120, 132, 142), False, path_points, max(1, road_px // 24))
+            pygame.draw.lines(surface, (120, 132, 142), False, path_points, 1)
 
         for checkpoint in self.track.checkpoints:
-            left, right = checkpoint.get_bounds()
+            left_end, right_end = checkpoint.get_bounds()
             color = (245, 194, 66) if checkpoint.is_start_finish else (68, 191, 175)
-            pygame.draw.line(surface, color, screen_point(left), screen_point(right), 2)
+            pygame.draw.line(surface, color, screen_point(left_end), screen_point(right_end), 2)
 
         state = self.vehicle.state if self.vehicle is not None else None
         if state is not None:
             position = np.asarray(state.position, dtype=float)
             forward = np.array([np.cos(state.angle), np.sin(state.angle)])
             side = np.array([-forward[1], forward[0]])
-            nose = position + forward * 3.0
-            rear = position - forward * 2.0
+            size = max(1.0, 14.0 / (5.0 * scale))  # at least 14 px long
+            nose = position + forward * 3.0 * size
+            rear = position - forward * 2.0 * size
             car_points = [
                 screen_point(nose),
-                screen_point(rear + side * 1.15),
-                screen_point(rear - side * 1.15),
+                screen_point(rear + side * 1.15 * size),
+                screen_point(rear - side * 1.15 * size),
             ]
             pygame.draw.polygon(surface, (77, 170, 255), car_points)
             pygame.draw.polygon(surface, (225, 242, 255), car_points, 2)
@@ -1474,7 +1627,7 @@ class RacingEnv(gym.Env):
                 (156, 174, 190),
             ),
         ]
-        pygame.draw.rect(surface, (14, 21, 29), (0, 0, width, 142))
+        pygame.draw.rect(surface, (14, 21, 29), (0, 0, width, hud_height))
         for i, (label, color) in enumerate(hud_lines):
             font = self._render_font if i == 0 else self._render_small_font
             surface.blit(font.render(label, True, color), (20, 14 + i * 21))
